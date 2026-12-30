@@ -35,6 +35,11 @@ fun BookmarksTransferDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     var status by remember { mutableStateOf("") }
 
+    // Read here, in composition: Lint rejects LocalContext.current.getString() inside the file picker callbacks.
+    val exportedFormat = stringResource(R.string.bookmarks_exported)
+    val importedFormat = stringResource(R.string.bookmarks_imported)
+    val failedText = stringResource(R.string.bookmarks_transfer_failed)
+
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
@@ -44,8 +49,8 @@ fun BookmarksTransferDialog(onDismiss: () -> Unit) {
                 val json = BookmarkIo.export(list, System.currentTimeMillis())
                 val out = context.contentResolver.openOutputStream(uri) ?: error("no output")
                 out.bufferedWriter().use { it.write(json) }
-                context.getString(R.string.bookmarks_exported, list.size)
-            }.getOrElse { context.getString(R.string.bookmarks_transfer_failed) }
+                String.format(Locale.getDefault(), exportedFormat, list.size)
+            }.getOrElse { failedText }
         }
     }
 
@@ -57,8 +62,8 @@ fun BookmarksTransferDialog(onDismiss: () -> Unit) {
                 require(text.length <= MAX_IMPORT_CHARS)
                 val result = BookmarkMerge.merge(BookmarkStore.load(context), BookmarkIo.parse(text))
                 BookmarkStore.save(context, result.list)
-                context.getString(R.string.bookmarks_imported, result.added, result.updated)
-            }.getOrElse { context.getString(R.string.bookmarks_transfer_failed) }
+                String.format(Locale.getDefault(), importedFormat, result.added, result.updated)
+            }.getOrElse { failedText }
         }
     }
 
