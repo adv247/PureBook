@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English only for now; translatable="false" keeps Android Lint from asking for the 15 other languages. -->
+<resources>
+    <string name="bookmarks_title" translatable="false">Bookmarks</string>
+    <string name="bookmarks_summary" translatable="false">Saved pages, pins and folders</string>
+    <string name="bookmarks_save_page" translatable="false">Save this page</string>
+    <string name="bookmarks_all" translatable="false">All</string>
+    <string name="bookmarks_empty" translatable="false">No bookmarks yet. Open a page, then go to Settings, Bookmarks and tap Save this page.</string>
+    <string name="bookmarks_edit_title" translatable="false">Bookmark</string>
+    <string name="bookmarks_field_title" translatable="false">Title</string>
+    <string name="bookmarks_field_folder" translatable="false">Folder (optional)</string>
+    <string name="bookmarks_save" translatable="false">Save</string>
+    <string name="bookmarks_cancel" translatable="false">Cancel</string>
+    <string name="bookmarks_delete_title" translatable="false">Delete this bookmark?</string>
+    <string name="bookmarks_delete" translatable="false">Delete</string>
+    <string name="bookmarks_pin" translatable="false">Pin</string>
+    <string name="bookmarks_unpin" translatable="false">Unpin</string>
+    <string name="bookmarks_edit" translatable="false">Edit</string>
+    <string name="bookmarks_saved_toast" translatable="false">Bookmark saved</string>
+</resources>
