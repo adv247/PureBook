@@ -50,14 +50,14 @@ data class BookmarkGroup(val key: String, val items: List<Bookmark>)
 
 /** List operations behind the Bookmarks screen. No Android classes, so they run in plain JVM tests. */
 object BookmarkOps {
-    const val MAX_BOOKMARKS = 1000
+    const val MAX_BOOKMARKS = 20_000
 
     private val FACEBOOK_DOMAINS = listOf("facebook.com", "fb.com", "fb.watch", "fb.me", "messenger.com")
 
     /** Two links are the same bookmark when they differ only by a trailing slash or a #fragment. */
-    private fun key(url: String): String = url.trim().substringBefore('#').trimEnd('/')
+    fun urlKey(url: String): String = url.trim().substringBefore('#').trimEnd('/')
 
-    fun sameUrl(a: String, b: String): Boolean = key(a) == key(b)
+    fun sameUrl(a: String, b: String): Boolean = urlKey(a) == urlKey(b)
 
     fun isFacebookUrl(url: String): Boolean {
         val host = runCatching { URI(url.trim()).host }.getOrNull()?.lowercase() ?: return false

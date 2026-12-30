@@ -24,31 +24,40 @@ object BookmarkMerge {
 
     /**
      * A link that is already saved keeps its title, pin, note and dates and only gains what it lacked (folder, tags,
-     * author, text); a new link is added with a fresh id. Only http and https links are taken.
+     * author, text); a new link is added with a fresh id. Only http and https links are taken, up to
+     * [BookmarkOps.MAX_BOOKMARKS] in all. Links are looked up in a hash index, so a big file takes time in proportion
+     * to its size.
      */
     fun merge(existing: List<Bookmark>, incoming: List<Bookmark>): MergeResult {
-        var list = existing
+        val list = existing.toMutableList()
+        val index = HashMap<String, Int>(list.size * 2 + 16)
+        list.forEachIndexed { i, b -> index.putIfAbsent(BookmarkOps.urlKey(b.url), i) }
+        var nextId = (existing.maxOfOrNull { it.id } ?: 0L) + 1L
         var added = 0
         var updated = 0
         for (b in incoming) {
             val url = b.url.trim()
             if (!url.startsWith("http://") && !url.startsWith("https://")) continue
             val tags = BookmarkOps.mergeTags(emptyList(), b.tags.map { BookmarkOps.normalizeTag(it) }.filter { it.isNotEmpty() })
-            val old = list.firstOrNull { BookmarkOps.sameUrl(it.url, url) }
-            if (old == null) {
+            val key = BookmarkOps.urlKey(url)
+            val at = index[key]
+            if (at == null) {
                 if (list.size >= BookmarkOps.MAX_BOOKMARKS) continue
-                val id = (list.maxOfOrNull { it.id } ?: 0L) + 1L
-                list = list + b.copy(
-                    id = id,
-                    url = url,
-                    title = b.title.trim().ifEmpty { BookmarkOps.titleFor(url) },
-                    folder = cleanFolder(b.folder),
-                    tags = tags,
-                    note = b.note.trim(),
-                    text = b.text.trim().take(4000),
+                list.add(
+                    b.copy(
+                        id = nextId++,
+                        url = url,
+                        title = b.title.trim().ifEmpty { BookmarkOps.titleFor(url) },
+                        folder = cleanFolder(b.folder),
+                        tags = tags,
+                        note = b.note.trim(),
+                        text = b.text.trim().take(4000),
+                    ),
                 )
+                index[key] = list.lastIndex
                 added++
             } else {
+                val old = list[at]
                 val merged = old.copy(
                     folder = old.folder.ifEmpty { cleanFolder(b.folder) },
                     pinned = old.pinned || b.pinned,
@@ -61,7 +70,7 @@ object BookmarkMerge {
                     postedAt = if (old.postedAt > 0L) old.postedAt else b.postedAt,
                 )
                 if (merged != old) {
-                    list = list.map { if (it.id == old.id) merged else it }
+                    list[at] = merged
                     updated++
                 }
             }
