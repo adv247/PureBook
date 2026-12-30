@@ -3,12 +3,13 @@ package com.eepiemi.materialbook.utils
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.eepiemi.materialbook.R
 import com.multiplatform.webview.web.WebViewState
 
-// Scripts that run at document start, before Facebook's own code. None for now: anti_reload.js and
-// anti_seen.js used to be listed here, but wrapping fetch / WebSocket / addEventListener before the
-// page starts left the feed empty and slow. Add a raw resource id here to load it early again.
-private val EARLY_SCRIPTS = intArrayOf()
+// Scripts that run at document start, before Facebook's own code. Only anti_reload.js: its handler has to
+// be registered before Facebook's own visibility handlers to be able to stop them. anti_seen.js is not
+// loaded early: wrapping fetch / WebSocket before the page starts left the feed empty and slow.
+private val EARLY_SCRIPTS = intArrayOf(R.raw.anti_reload)
 
 // Wildcard rules match subdomains only, so the bare domains are listed too.
 private val EARLY_ORIGINS = setOf(
