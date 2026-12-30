@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bookmarks_backup_title" translatable="false">Back up bookmarks</string>
+    <string name="bookmarks_backup_summary" translatable="false">Export to a file or import one</string>
+    <string name="bookmarks_backup_help" translatable="false">Export saves every bookmark to a JSON file you can edit. Import accepts files from PureBook and from the Bookmark Pro userscript; links already saved are merged, not duplicated.</string>
+    <string name="bookmarks_export" translatable="false">Export to file</string>
+    <string name="bookmarks_import" translatable="false">Import from file</string>
+    <string name="bookmarks_exported" translatable="false">Exported %1$d bookmarks</string>
+    <string name="bookmarks_imported" translatable="false">Imported %1$d new, updated %2$d</string>
+    <string name="bookmarks_transfer_failed" translatable="false">That file could not be read or written</string>
+    <string name="bookmarks_close" translatable="false">Close</string>
+</resources>

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -58,6 +59,7 @@ fun SettingsDialog(
     val scrollState = rememberScrollState()
     val context = LocalContext.current
     var showBookmarks by rememberSaveable { mutableStateOf(false) }
+    var showTransfer by rememberSaveable { mutableStateOf(false) }
 
     Dialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -142,6 +144,12 @@ fun SettingsDialog(
                             title = stringResource(R.string.bookmarks_title),
                             supportingText = stringResource(R.string.bookmarks_summary),
                             onClick = { showBookmarks = true }
+                        ),
+                        SettingsItem(
+                            icon = Icons.Default.ImportExport,
+                            title = stringResource(R.string.bookmarks_backup_title),
+                            supportingText = stringResource(R.string.bookmarks_backup_summary),
+                            onClick = { showTransfer = true }
                         )
                     )
                 )
@@ -163,6 +171,10 @@ fun SettingsDialog(
                     openBookmark(context, url)
                 }
             )
+        }
+
+        if (showTransfer) {
+            BookmarksTransferDialog(onDismiss = { showTransfer = false })
         }
     }
 }
