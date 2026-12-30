@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Bookmarks kept on the phone as JSON in SharedPreferences (a few hundred entries at most). */
+/** Bookmarks kept on the phone as JSON in SharedPreferences (a few hundred entries at most). Older saves without the newer fields still load. */
 object BookmarkStore {
     private const val PREFS = "purebook_bookmarks"
     private const val KEY = "items"
@@ -24,6 +24,15 @@ object BookmarkStore {
                     folder = item.optString("folder"),
                     pinned = item.optBoolean("pinned"),
                     createdAt = item.optLong("createdAt"),
+                    tags = item.optJSONArray("tags")
+                        ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }
+                        .orEmpty()
+                        .filter { it.isNotEmpty() },
+                    note = item.optString("note"),
+                    author = item.optString("author"),
+                    source = item.optString("source"),
+                    text = item.optString("text"),
+                    postedAt = item.optLong("postedAt"),
                 )
             }
         }
@@ -39,7 +48,13 @@ object BookmarkStore {
                     .put("title", it.title)
                     .put("folder", it.folder)
                     .put("pinned", it.pinned)
-                    .put("createdAt", it.createdAt),
+                    .put("createdAt", it.createdAt)
+                    .put("tags", JSONArray(it.tags))
+                    .put("note", it.note)
+                    .put("author", it.author)
+                    .put("source", it.source)
+                    .put("text", it.text)
+                    .put("postedAt", it.postedAt),
             )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, array.toString()).apply()
