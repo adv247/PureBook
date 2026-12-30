@@ -21,23 +21,30 @@ import java.net.URLDecoder
 // Short-link and affiliate-redirect hosts. They only exist to bounce to the real page, so they are
 // expanded (without loading the page) before the link leaves the app.
 private val SHORT_LINK_HOSTS = Regex(
-    """^(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|ow\.ly|is\.gd|buff\.ly|rb\.gy|cutt\.ly|shorturl\.at|tiny\.cc|s\.id|t\.ly|lnkd\.in|vk\.cc|shope\.ee|s\.shopee\.vn|shp\.ee|vn\.shp\.ee|lzd\.co|s\.lazada\.vn|vt\.tiktok\.com|vm\.tiktok\.com|s\.tiktok\.com|s\.click\.aliexpress\.com|a\.aliexpress\.com|amzn\.to|amzn\.asia|a\.co|go\.isclix\.com|fast\.accesstrade\.com\.vn|ad\.admitad\.com|click\.linksynergy\.com|go\.ecotrackings\.com|invl\.me)$""",
+    """^(?:bit\.ly|tinyurl\.com|t\.co|goo\.gl|ow\.ly|is\.gd|buff\.ly|rb\.gy|cutt\.ly|shorturl\.at|tiny\.cc|s\.id|t\.ly|lnkd\.in|vk\.cc|shope\.ee|shopee\.ee|s\.shopee\.vn|shp\.ee|vn\.shp\.ee|lzd\.co|s\.lazada\.vn|c\.lazada\.vn|vt\.tiktok\.com|vm\.tiktok\.com|s\.tiktok\.com|ti\.ki|s\.click\.aliexpress\.com|a\.aliexpress\.com|amzn\.to|amzn\.asia|a\.co|go\.isclix\.com|fast\.accesstrade\.com\.vn|ad\.admitad\.com|click\.linksynergy\.com|go\.ecotrackings\.com|go\.masoffer\.net|go\.ecomobi\.com|rt\.ecomobi\.com|tracking\.adpia\.vn|click\.adpia\.vn|invol\.co|invl\.io|invl\.me)$""",
     RegexOption.IGNORE_CASE,
 )
 
+private val SHOPEE_HOST = Regex("""(?:^|\.)shopee\.[a-z.]+$""", RegexOption.IGNORE_CASE)
+
+/** A redirect wrapper: [names] carry the real destination; when [path] is set it must match the URL path. */
+private class Wrapper(val host: Regex, val names: List<String>, val path: Regex? = null)
+
 // Wrappers that carry the real destination in a query parameter (Facebook's own l.facebook.com is
 // handled by fbRedirectSanitizer).
-private val REDIRECT_WRAPPERS: List<Pair<Regex, List<String>>> = listOf(
-    Regex("""^(?:www\.)?google\.[a-z.]+$""", RegexOption.IGNORE_CASE) to listOf("q", "url"),
-    Regex("""(?:^|\.)shopee\.[a-z.]+$""", RegexOption.IGNORE_CASE) to listOf("redirect", "url"),
-    Regex("""(?:^|\.)lazada\.[a-z.]+$""", RegexOption.IGNORE_CASE) to listOf("url", "redirect"),
-    Regex("""(?:^|\.)aliexpress\.[a-z.]+$""", RegexOption.IGNORE_CASE) to listOf("dl_target_url", "url"),
-    Regex("""^go\.isclix\.com$""", RegexOption.IGNORE_CASE) to listOf("url"),
-    Regex("""(?:^|\.)accesstrade\.[a-z.]+$""", RegexOption.IGNORE_CASE) to listOf("url"),
-    Regex("""^ad\.admitad\.com$""", RegexOption.IGNORE_CASE) to listOf("ulp"),
-    Regex("""^click\.linksynergy\.com$""", RegexOption.IGNORE_CASE) to listOf("murl"),
-    Regex("""(?:^|\.)awin1\.com$""", RegexOption.IGNORE_CASE) to listOf("ued"),
-    Regex("""^go\.ecotrackings\.com$""", RegexOption.IGNORE_CASE) to listOf("url"),
+private val REDIRECT_WRAPPERS: List<Wrapper> = listOf(
+    Wrapper(Regex("""^(?:www\.)?google\.[a-z.]+$""", RegexOption.IGNORE_CASE), listOf("q", "url")),
+    Wrapper(SHOPEE_HOST, listOf("redirect", "url", "origin_link")),
+    // Shopee's login wall keeps the page you wanted in "next"; elsewhere "next" is left alone.
+    Wrapper(SHOPEE_HOST, listOf("next"), Regex("""^/(?:buyer/login|verify/traffic/error)""", RegexOption.IGNORE_CASE)),
+    Wrapper(Regex("""(?:^|\.)lazada\.[a-z.]+$""", RegexOption.IGNORE_CASE), listOf("url", "redirect")),
+    Wrapper(Regex("""(?:^|\.)aliexpress\.[a-z.]+$""", RegexOption.IGNORE_CASE), listOf("dl_target_url", "url")),
+    Wrapper(Regex("""^go\.isclix\.com$""", RegexOption.IGNORE_CASE), listOf("url")),
+    Wrapper(Regex("""(?:^|\.)accesstrade\.[a-z.]+$""", RegexOption.IGNORE_CASE), listOf("url")),
+    Wrapper(Regex("""^ad\.admitad\.com$""", RegexOption.IGNORE_CASE), listOf("ulp")),
+    Wrapper(Regex("""^click\.linksynergy\.com$""", RegexOption.IGNORE_CASE), listOf("murl")),
+    Wrapper(Regex("""(?:^|\.)awin1\.com$""", RegexOption.IGNORE_CASE), listOf("ued")),
+    Wrapper(Regex("""^go\.ecotrackings\.com$""", RegexOption.IGNORE_CASE), listOf("url")),
 )
 
 // Affiliate (commission) and ad-click parameters, any site. Social trackers (fbclid, utm_*, ...)
@@ -61,6 +68,11 @@ private val AMAZON_HOST = Regex("""(?:^|\.)amazon\.[a-z.]+$""", RegexOption.IGNO
 private val SHOP_PARAMS = setOf(
     "spm", "scm", "algo_pvid", "algo_exp_id", "pdp_ext_f", "pdp_npi", "sk", "terminal_id",
     "afsmartredirect", "gatewayadapt", "browser_id",
+    // Shopee
+    "exp_group", "from_source", "publish_id", "ev_code", "deep_and_web", "extraparams",
+    // Lazada
+    "clicktrackinfo", "trafficfrom", "dsource", "laz_share_info", "sourcetype", "abbucket",
+    "abtest", "acm", "utparam", "urlflag", "lzd_rec_event_src", "pvid", "offer_id",
 )
 private val TIKTOK_PARAMS = setOf(
     "_t", "_r", "_d", "is_from_webapp", "sender_device", "sender_web_id", "is_copy_url", "u_code",
@@ -72,8 +84,15 @@ private val AMAZON_PARAMS = setOf(
     "creative", "creativeasin", "camp",
 )
 
+// Shopee's app links open the app or a login wall; /product/shop/item is the real page.
+private val SHOPEE_OPAANLP = Regex("""^(https?://[^/?#]+)/(?:universal-link/)?opaanlp/(\d+)/(\d+)/?(?=[?#]|$)""", RegexOption.IGNORE_CASE)
+private val SHOPEE_UNIVERSAL = Regex("""^(https?://[^/?#]+)/universal-link(?=/)""", RegexOption.IGNORE_CASE)
+
 private fun hostOf(url: String): String? =
     runCatching { URI(url.trim()).host?.lowercase() }.getOrNull()
+
+private fun pathOf(url: String): String =
+    runCatching { URI(url.trim()).rawPath }.getOrNull().orEmpty()
 
 private fun isHttp(url: String): Boolean =
     url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
@@ -118,10 +137,12 @@ fun unwrapRedirectors(link: String): String {
     for (i in 0 until 4) {
         val snapshot = current
         val host = hostOf(snapshot) ?: return snapshot
+        val path = pathOf(snapshot)
         var next: String? = null
-        for ((hostRegex, names) in REDIRECT_WRAPPERS) {
-            if (!hostRegex.containsMatchIn(host)) continue
-            for (name in names) {
+        for (wrapper in REDIRECT_WRAPPERS) {
+            if (!wrapper.host.containsMatchIn(host)) continue
+            if (wrapper.path != null && !wrapper.path.containsMatchIn(path)) continue
+            for (name in wrapper.names) {
                 val value = queryParam(snapshot, name)
                 if (value != null && isHttp(value)) { next = value; break }
             }
@@ -132,9 +153,22 @@ fun unwrapRedirectors(link: String): String {
     return current
 }
 
-/** Both passes: unwrap redirectors, then strip tracking and affiliate parameters. */
+/** Pass 2: Shopee's app links (/universal-link/..., /opaanlp/shop/item) become the plain product page. */
+fun normalizeShopeeLink(link: String): String {
+    val host = hostOf(link) ?: return link
+    if (!SHOPEE_HOST.containsMatchIn(host)) return link
+    SHOPEE_OPAANLP.find(link)?.let { m ->
+        return m.groupValues[1] + "/product/" + m.groupValues[2] + "/" + m.groupValues[3] +
+            link.substring(m.range.last + 1)
+    }
+    return SHOPEE_UNIVERSAL.replaceFirst(link, "\$1")
+}
+
+/** All passes: unwrap redirectors, normalise Shopee app links, then strip tracking and affiliate parameters. */
 fun cleanLink(link: String): String =
-    stripAffiliateParams(fbRedirectSanitizer(unwrapRedirectors(fbRedirectSanitizer(link))))
+    stripAffiliateParams(
+        normalizeShopeeLink(fbRedirectSanitizer(unwrapRedirectors(fbRedirectSanitizer(link)))),
+    )
 
 fun isShortLink(url: String): Boolean {
     val host = hostOf(url) ?: return false
