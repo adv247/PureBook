@@ -67,6 +67,7 @@ class LinkCleanTest {
         listOf(
             "https://shope.ee/abc", "https://vt.tiktok.com/ZS1/", "https://bit.ly/x",
             "https://www.tiktok.com/t/ZT1/", "https://amzn.to/3x",
+            "https://c.lazada.vn/abc", "https://shopee.ee/abc", "https://go.masoffer.net/x", "https://ti.ki/abc",
         ).forEach { assertTrue(it, isShortLink(it)) }
     }
 
@@ -76,5 +77,49 @@ class LinkCleanTest {
             "https://example.com/", "https://shopee.vn/product/1", "https://www.tiktok.com/@a/video/1",
             "not a url",
         ).forEach { assertFalse(it, isShortLink(it)) }
+    }
+
+    @Test
+    fun shopeeAnRedirOriginLinkIsUnwrapped() {
+        assertEquals(
+            "https://shopee.vn/product/1/2",
+            cleanLink("https://shopee.vn/an_redir?origin_link=https%3A%2F%2Fshopee.vn%2Fproduct%2F1%2F2%3Fsmtt%3D9&affiliate_id=x"),
+        )
+    }
+
+    @Test
+    fun shopeeAppLinksBecomeTheProductPage() {
+        assertEquals(
+            "https://shopee.vn/product/1/2",
+            cleanLink("https://shopee.vn/universal-link/product/1/2?smtt=0.0.9&utm_source=an_1"),
+        )
+        assertEquals(
+            "https://shopee.vn/product/1/2?id=7",
+            cleanLink("https://shopee.vn/opaanlp/1/2?smtt=1&id=7"),
+        )
+    }
+
+    @Test
+    fun shopeeLoginWallGivesBackTheWantedPage() {
+        assertEquals(
+            "https://shopee.vn/product/1/2",
+            cleanLink("https://shopee.vn/buyer/login?next=https%3A%2F%2Fshopee.vn%2Fproduct%2F1%2F2%3Fsp_atk%3Dz&from=x"),
+        )
+    }
+
+    @Test
+    fun shopeeNextParamIsOnlyUnwrappedOnTheLoginWall() {
+        val search = "https://shopee.vn/search?keyword=a&next=https%3A%2F%2Fexample.com%2F"
+        assertEquals(search, cleanLink(search))
+        val other = "https://example.com/buyer/login?next=https%3A%2F%2Fexample.org%2F"
+        assertEquals(other, cleanLink(other))
+    }
+
+    @Test
+    fun lazadaTrackingParamsAreRemoved() {
+        assertEquals(
+            "https://www.lazada.vn/products/x-i1.html?q=giay",
+            cleanLink("https://www.lazada.vn/products/x-i1.html?clickTrackInfo=abc&trafficFrom=1&dsource=share&spm=a.b&q=giay"),
+        )
     }
 }
