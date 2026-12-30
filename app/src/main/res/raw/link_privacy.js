@@ -72,12 +72,16 @@
             'sprefix', 'content-id', 'creative', 'creativeasin', 'camp']);
         const AMAZON_PREFIX = ['pd_rd_', 'pf_rd_'];
 
+        // Facebook's own tracking parameters, only on Facebook hosts (the page itself ignores them).
+        const FB_EXACT = new Set(['eav', 'paipv', 'refid', 'notif_id', 'notif_t', 'ref_notif_type', 'sfnsn']);
+
         const startsWithAny = (s, list) => list.some(p => s.startsWith(p));
 
         function isTrackingParam(name, host) {
             const n = name.toLowerCase();
             if (TRACK_EXACT.has(n) || startsWithAny(n, TRACK_PREFIX)) return true;
             if (AFF_EXACT.has(n) || AFF_REGEX.test(n)) return true;
+            if (FB_EXACT.has(n) && FB_HOST.test(host)) return true;
             if (SHOP_HOST.test(host)) {
                 if (SHOP_EXACT.has(n) || startsWithAny(n, SHOP_PREFIX)) return true;
                 if (TIKTOK_HOST.test(host) && (TIKTOK_EXACT.has(n) || startsWithAny(n, TIKTOK_PREFIX))) return true;
@@ -187,6 +191,41 @@
                 };
             }
         } catch (e) {}
+
+        // Text copied by selection or by the page's own copy button (hidden textarea + execCommand):
+        // when it holds links, put the cleaned text on the clipboard instead.
+        document.addEventListener('copy', function (e) {
+            try {
+                let text = '';
+                const ae = document.activeElement;
+                if (ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT') &&
+                    typeof ae.selectionStart === 'number' && ae.selectionEnd > ae.selectionStart) {
+                    text = String(ae.value).slice(ae.selectionStart, ae.selectionEnd);
+                } else if (window.getSelection) {
+                    text = String(window.getSelection() || '');
+                }
+                if (!text || !/https?:\/\//i.test(text) || !e.clipboardData) return;
+                const cleaned = cleanText(text);
+                if (cleaned === text) return;
+                e.clipboardData.setData('text/plain', cleaned);
+                e.preventDefault();
+            } catch (err) {}
+        }, true);
+
+        // Links to Facebook itself (the post's time stamp, "copy link address" on a long press) carry
+        // tracking parameters in the href. Clean them just before the press can become a tap or a long
+        // press; the page does not use them.
+        function cleanFacebookAnchor(e) {
+            const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+            if (!a) return;
+            const url = parse(a.href);
+            if (!url || !FB_HOST.test(url.hostname) || SHIM_HOST.test(url.hostname)) return;
+            const cleaned = strip(a.href);
+            if (cleaned !== a.href) a.href = cleaned;
+        }
+        ['touchstart', 'mousedown', 'contextmenu'].forEach(function (type) {
+            document.addEventListener(type, cleanFacebookAnchor, { capture: true, passive: true });
+        });
 
         function processAnchor(a) {
             if (a.dataset.pbClean === '1') return;

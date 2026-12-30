@@ -85,3 +85,60 @@ test('navigator.clipboard.writeText writes the cleaned text', async () => {
     await w.navigator.clipboard.writeText('https://lazada.vn/products/a.html?laz_trackid=1&q=2');
     assert.deepEqual(written, ['https://lazada.vn/products/a.html?q=2']);
 });
+
+const USER_LINK = 'https://l.facebook.com/l.php?u=https%3A%2F%2Fremovelayer.pages.dev%2F%3Ffbclid%3DIwZXh0bgNhZW0CMTAAcGRvZgFicmlkETEyaU0xZTh4c3p1N0VQQTFCc3J0YwZhcHBfaWQQMjIyMDM5MTc4ODIwMDg5MgABH1Iruj22Nz1qWa1yGXRtMUMRQi6PwL2l3OUR46Rw-Ro9z41IxmaHEdLw_4kx_aem_z5sneBC9O1Tgy90F_BMQBQ&h=AUC0Tj2eh77mzHHp8YYj1lSFFXkA8Ukng7_CjCOTLBxnDfQ7N6OXoux9obd5AST6Q4AU&__tn__=-UK-R&c[0]=AUCZG3X_NhVSCJtbe7vsmD5mMcMBXL35&c[1]=AUDjcgUCQBHSDno6Lw4FADyEvzJAPUidXJalwEtQu8Gj';
+
+test('a Facebook link-card URL is cleaned down to the original address', () => {
+    const w = boot();
+    assert.equal(w.__pbCleanUrl(USER_LINK), 'https://removelayer.pages.dev/');
+    assert.equal(w.__pbCleanText(USER_LINK), 'https://removelayer.pages.dev/');
+});
+
+test('Facebook post links lose their tracking parameters', () => {
+    const w = boot();
+    assert.equal(
+        w.__pbCleanUrl('https://www.facebook.com/user/posts/123?__cft__[0]=AZ&__tn__=%2CO%2CP-R&mibextid=abc&notif_id=1&comment_id=9'),
+        'https://www.facebook.com/user/posts/123?comment_id=9');
+    assert.equal(
+        w.__pbCleanUrl('https://m.facebook.com/story.php?story_fbid=1&id=2&eav=Afx&paipv=0&refid=52'),
+        'https://m.facebook.com/story.php?story_fbid=1&id=2');
+});
+
+test('the copy event puts the cleaned text on the clipboard', () => {
+    const document = makeDocument();
+    const selection = 'xem ' + USER_LINK;
+    const w = boot({ document, getSelection: () => selection });
+    let stored = null;
+    let prevented = false;
+    document.fire('copy', {
+        clipboardData: { setData: (type, text) => { stored = [type, text]; } },
+        preventDefault: () => { prevented = true; },
+    });
+    assert.deepEqual(stored, ['text/plain', 'xem https://removelayer.pages.dev/']);
+    assert.equal(prevented, true);
+    assert.ok(w.__pbCleanUrl);
+});
+
+test('the copy event leaves text without tracking alone', () => {
+    const document = makeDocument();
+    const w = boot({ document, getSelection: () => 'https://example.com/a?id=1 va chu thuong' });
+    let touched = false;
+    document.fire('copy', {
+        clipboardData: { setData: () => { touched = true; } },
+        preventDefault: () => { touched = true; },
+    });
+    assert.equal(touched, false);
+    assert.ok(w.__pbCleanUrl);
+});
+
+test('pressing a Facebook post link cleans its href', () => {
+    const document = makeDocument();
+    boot({ document });
+    const a = { href: 'https://m.facebook.com/user/posts/1?__cft__[0]=AZ&mibextid=x&id=2' };
+    const press = { target: { closest: () => a } };
+    document.fire('touchstart', press);
+    assert.equal(a.href, 'https://m.facebook.com/user/posts/1?id=2');
+    const other = { href: 'https://example.com/?fbclid=1' };
+    document.fire('touchstart', { target: { closest: () => other } });
+    assert.equal(other.href, 'https://example.com/?fbclid=1');
+});
