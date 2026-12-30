@@ -1,8 +1,9 @@
 name: Sync upstream
 
-# Checks Ufoex/Faceboost every 6 hours (GitHub cannot trigger a workflow from another repo's push).
-# New upstream commits are merged (merge commit, never squash) into a sync/upstream-* branch and
-# a PR is opened for review. Conflicts open an issue instead. Nothing is merged into main here.
+# Every 6 hours: takes the latest Ufoex/Faceboost RELEASE (not unreleased commits on main), merges it
+# (merge commit, never squash) into a sync/upstream-* branch, runs tools/check-invariants.sh and opens
+# a PR for review. If the check fails the PR is a draft that lists what is missing. Conflicts open an
+# issue instead. Nothing is merged into main here.
 #
 # PRs created with the default GITHUB_TOKEN do not start other workflows. To get CI on the sync PR,
 # add a repository secret SYNC_TOKEN (a personal access token with repo and workflow scope).
@@ -32,15 +33,18 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.SYNC_TOKEN || github.token }}
 
-      - name: Fetch upstream
+      - name: Find the latest upstream release
         id: fetch
         run: |
+          set -e
           git config user.name "purebook-sync-bot"
           git config user.email "purebook-sync-bot@users.noreply.github.com"
           git remote add upstream https://github.com/Ufoex/Faceboost.git
-          git fetch upstream main
-          if git merge-base --is-ancestor upstream/main HEAD; then
-            echo "Already up to date with upstream."
+          tag=$(gh release view --repo Ufoex/Faceboost --json tagName --jq .tagName)
+          git fetch upstream "refs/tags/$tag:refs/tags/upstream-$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "upstream-$tag" HEAD; then
+            echo "Already up to date with upstream $tag."
             echo "needed=false" >> "$GITHUB_OUTPUT"
           else
             echo "needed=true" >> "$GITHUB_OUTPUT"
@@ -53,14 +57,15 @@ jobs:
           n=$(gh pr list --state open --json headRefName --jq '[.[] | select(.headRefName | startswith("sync/upstream-"))] | length')
           echo "count=$n" >> "$GITHUB_OUTPUT"
 
-      - name: Merge upstream
+      - name: Merge upstream release
         id: merge
         if: steps.fetch.outputs.needed == 'true' && steps.open.outputs.count == '0'
+        env:
+          TAG: ${{ steps.fetch.outputs.tag }}
         run: |
           branch="sync/upstream-$(date -u +%Y%m%d-%H%M)"
           git checkout -b "$branch"
-          if git merge --no-ff upstream/main -m "chore: sync upstream Faceboost"; then
-            git push origin "$branch"
+          if git merge --no-ff "upstream-$TAG" -m "chore: sync upstream Faceboost $TAG"; then
             echo "branch=$branch" >> "$GITHUB_OUTPUT"
             echo "result=clean" >> "$GITHUB_OUTPUT"
           else
@@ -69,25 +74,55 @@ jobs:
             echo "result=conflict" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Open PR
+      - name: Check PureBook's own features survived the merge
+        id: check
         if: steps.merge.outputs.result == 'clean'
         run: |
-          gh pr create --base main --head "${{ steps.merge.outputs.branch }}" \
-            --title "chore: sync upstream Faceboost" \
-            --body "Automatic merge of Ufoex/Faceboost main, no conflicts. Merge it with Create a merge commit, never squash, so the shared history is kept. Before merging: wait for CI, then check that the privacy scripts (link_privacy.js, anti_seen.js, anti_reload.js), the Lazada/Shopee link rules and the update source (adv247/PureBook) are still there. If CI did not start, close and reopen this PR, or add a SYNC_TOKEN secret."
+          if bash tools/check-invariants.sh > invariants.txt 2>&1; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+          cat invariants.txt
+
+      - name: Push and open PR
+        if: steps.merge.outputs.result == 'clean'
+        env:
+          TAG: ${{ steps.fetch.outputs.tag }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+        run: |
+          git push origin "$BRANCH"
+          if [ "${{ steps.check.outputs.ok }}" = "true" ]; then
+            draft=""
+            note="The PureBook checks (tools/check-invariants.sh) passed."
+          else
+            draft="--draft"
+            note="DRAFT: the PureBook checks failed after the merge. Fix these before merging:
+
+$(sed 's/^/    /' invariants.txt)"
+          fi
+          gh pr create --base main --head "$BRANCH" $draft \
+            --title "chore: sync upstream Faceboost $TAG" \
+            --body "Automatic merge of the Ufoex/Faceboost release $TAG, no conflicts. Release notes: https://github.com/Ufoex/Faceboost/releases/tag/$TAG
+
+$note
+
+Merge it with Create a merge commit, never squash, so the shared history is kept. Wait for CI first. If CI did not start, close and reopen this PR, or add a SYNC_TOKEN secret."
 
       - name: Report conflict
         if: steps.merge.outputs.result == 'conflict'
+        env:
+          TAG: ${{ steps.fetch.outputs.tag }}
         run: |
           existing=$(gh issue list --state open --search "Upstream sync conflict in:title" --json number --jq 'length')
           if [ "$existing" = "0" ]; then
             gh issue create \
               --title "Upstream sync conflict" \
-              --body "Merging Ufoex/Faceboost main into main conflicts in these files:
+              --body "Merging Ufoex/Faceboost $TAG into main conflicts in these files:
 
 $(sed 's/^/- /' conflicts.txt)
 
-Resolve it by hand: git fetch upstream, git checkout -b sync/upstream-manual main, git merge upstream/main, fix the files, push and open a PR. Keep the PureBook rebrand, the update source and the privacy scripts; take the new upstream features."
+Resolve it by hand: git fetch upstream --tags, git checkout -b sync/upstream-manual main, git merge upstream-$TAG, fix the files, run bash tools/check-invariants.sh, push and open a PR. Keep the PureBook rebrand, the update source and the link privacy rules (link_privacy.js, LinkResolver.kt); take the new upstream features."
           else
             echo "A conflict issue is already open."
           fi
