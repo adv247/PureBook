@@ -1,0 +1,60 @@
+name: PR APK
+
+# After CI passes on a pull request from this repository, sign the APK that CI built and attach it to a
+# prerelease. Prereleases are ignored by the app's update check (releases/latest).
+# workflow_run only fires for workflow files that are on the default branch, so this starts working once merged.
+# Pull requests from forks are skipped: their code must never reach the signing key.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the APK built by CI
+        uses: actions/download-artifact@v7
+        with:
+          name: apk-artifact
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Sign APK
+        env:
+          KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_FILE" | base64 --decode > "$RUNNER_TEMP/keystore.jks"
+          APKSIGNER=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -n 1)apksigner
+          "$APKSIGNER" sign \
+            --ks "$RUNNER_TEMP/keystore.jks" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out PureBook.apk \
+            app-release.apk
+          rm -f "$RUNNER_TEMP/keystore.jks"
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          SHORT="${SHA:0:7}"
+          gh release create "pr-build-$SHORT" PureBook.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "PureBook PR build $SHORT" \
+            --notes "Built from branch $BRANCH at commit $SHA after CI passed. Prerelease for testing, not an official release." \
+            --target "$SHA" --prerelease
