@@ -1,25 +1,30 @@
 (function () {
     'use strict';
-    // Anti auto-reload: when the app comes back to the foreground Facebook reacts to
-    // visibilitychange by refreshing the feed (and scrolling it back to the top). This stops
-    // Facebook's own handlers from seeing the "visible" event, while PureBook's scripts (PiP,
-    // lock-screen audio, timer) still get every event through the gate below.
+    // Anti auto-reload: when the app comes back to the foreground after a real absence Facebook reacts
+    // to visibilitychange by refreshing the feed (and scrolling it back to the top, losing the post being
+    // read). This stops Facebook's own handlers from seeing that "visible" event, while PureBook's
+    // scripts (PiP, lock-screen audio) still get every event through the gate below.
+    //  - Only a return that follows a "hidden" of at least minHiddenMs, on a page that has been open for
+    //    at least minPageAgeMs, is blocked. The first load, a quick hide/show (notification shade, app
+    //    switcher) and any "visible" without a "hidden" before it reach Facebook untouched: blocking those
+    //    left the feed empty because Facebook waits for them to start drawing.
     //  - "hidden" events are left alone, so Facebook still pauses videos when you leave.
-    //  - Videos that were playing when the app was hidden are resumed on return, because
-    //    Facebook's handler that would have resumed them is the one being blocked.
+    //  - Videos that were playing when the app was hidden are resumed on return, because Facebook's
+    //    handler that would have resumed them is the one being blocked.
     //  - A page restored from the back/forward cache (pageshow with persisted) is treated the same.
-    // Unlike pinning document.visibilityState, nothing is faked, so code that reads it keeps
-    // working. Turn off at runtime: window.__pbAntiReloadCfg = { enabled: false } before load.
-    // Installed at document start (WebViewHardening.kt) and again by the script bundle; the
-    // guard below makes the second run a no-op.
+    // Unlike pinning document.visibilityState, nothing is faked, so code that reads it keeps working.
+    // Settings: window.__pbAntiReloadCfg = { enabled, minHiddenMs, minPageAgeMs } before load.
+    // Installed at document start (WebViewHardening.kt) and again by the script bundle; the guard
+    // below makes the second run a no-op.
     try {
         if (window.__pbAntiReload) return;
-        const cfg = window.__pbAntiReloadCfg = Object.assign({ enabled: true }, window.__pbAntiReloadCfg);
+        const cfg = window.__pbAntiReloadCfg = Object.assign({ enabled: true, minHiddenMs: 1500, minPageAgeMs: 5000 }, window.__pbAntiReloadCfg);
         if (!cfg.enabled) return;
         window.__pbAntiReload = true;
 
         const TYPES = ['visibilitychange', 'webkitvisibilitychange', 'freeze', 'resume', 'pageshow'];
         const MAX_REMEMBERED = 8;
+        const DECISION_MS = 2000; // one return fires several events (visibilitychange, resume, pageshow)
         const ours = []; // [target, type, listener] registered by PureBook scripts
         const opts = {
             // A listener registered by Facebook's code comes from a script with a URL: its CDN, or
@@ -50,18 +55,36 @@
             return origRemove.call(this, type, listener, options);
         };
 
+        const startedAt = Date.now();
+        let hiddenAt = 0;
+        let decision = false;
+        let decidedAt = 0;
         let wasPlaying = [];
+
         function gate(e) {
             const restore = e.type === 'pageshow';
             const visible = document.visibilityState === 'visible';
+            const now = Date.now();
             if (!restore && !visible) {
+                if (!hiddenAt) hiddenAt = now;
                 wasPlaying = Array.prototype.filter.call(document.querySelectorAll('video'), v => !v.paused && !v.ended).slice(0, MAX_REMEMBERED);
             }
             ours.slice().forEach(entry => {
                 if (entry[1] !== e.type) return;
                 try { typeof entry[2] === 'function' ? entry[2].call(entry[0], e) : entry[2].handleEvent(e); } catch (err) {}
             });
-            const blockable = restore ? e.persisted === true : visible;
+
+            let blockable = false;
+            if (restore) {
+                blockable = e.persisted === true;
+            } else if (visible) {
+                if (hiddenAt > 0) {
+                    decision = now - hiddenAt >= cfg.minHiddenMs && now - startedAt >= cfg.minPageAgeMs;
+                    decidedAt = now;
+                    hiddenAt = 0;
+                }
+                blockable = decision && now - decidedAt < DECISION_MS;
+            }
             if (!blockable) return;
             e.stopImmediatePropagation();
             const inPip = document.body && document.body.hasAttribute('data-astryx-pip-active');

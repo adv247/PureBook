@@ -4,8 +4,9 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { load } = require('./helpers');
 
-function boot() {
+function boot(cfg = { minHiddenMs: 0, minPageAgeMs: 0 }) {
     const window = new EventTarget();
+    window.__pbAntiReloadCfg = cfg;
     const document = new EventTarget();
     document.visibilityState = 'visible';
     const video = { paused: false, ended: false, played: 0, hasAttribute: () => false, play() { this.played++; return Promise.resolve(); } };
@@ -34,6 +35,41 @@ test("blocks Facebook's handlers on 'visible' but keeps PureBook's own and resum
     window.dispatchEvent(new Event('visibilitychange'));
     assert.deepEqual(log, ['purebook'], "'visible' is hidden from Facebook only");
     assert.equal(video.played, 1, 'the video that was playing resumes');
+});
+
+test("a 'visible' with no 'hidden' before it always reaches Facebook, so the first load can draw the feed", () => {
+    const { window, api } = boot();
+    const log = [];
+    api.opts.fromPage = () => true;
+    window.addEventListener('visibilitychange', () => log.push('facebook'));
+    window.dispatchEvent(new Event('visibilitychange'));
+    assert.deepEqual(log, ['facebook']);
+});
+
+test("a quick hide and show (shorter than minHiddenMs) is not hidden from Facebook", () => {
+    const { window, document, api } = boot({ minHiddenMs: 60000, minPageAgeMs: 0 });
+    const log = [];
+    api.opts.fromPage = () => true;
+    window.addEventListener('visibilitychange', () => log.push('facebook'));
+    document.visibilityState = 'hidden';
+    window.dispatchEvent(new Event('visibilitychange'));
+    log.length = 0;
+    document.visibilityState = 'visible';
+    window.dispatchEvent(new Event('visibilitychange'));
+    assert.deepEqual(log, ['facebook']);
+});
+
+test("a page that has just opened (younger than minPageAgeMs) is never blocked", () => {
+    const { window, document, api } = boot({ minHiddenMs: 0, minPageAgeMs: 60000 });
+    const log = [];
+    api.opts.fromPage = () => true;
+    window.addEventListener('visibilitychange', () => log.push('facebook'));
+    document.visibilityState = 'hidden';
+    window.dispatchEvent(new Event('visibilitychange'));
+    log.length = 0;
+    document.visibilityState = 'visible';
+    window.dispatchEvent(new Event('visibilitychange'));
+    assert.deepEqual(log, ['facebook']);
 });
 
 test('does not resume videos while in picture-in-picture', () => {

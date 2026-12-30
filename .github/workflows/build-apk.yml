@@ -1,7 +1,8 @@
 name: Build APK
 
 # Every push to main builds a signed release APK and publishes it as a
-# GitHub release (v1.2.<n>, see the Version step).
+# GitHub release (v1.2.<n>, see the Version step). A manual run from another
+# branch publishes a prerelease, which the app's update check (releases/latest) ignores.
 on:
   push:
     branches: [main]
@@ -29,9 +30,15 @@ jobs:
           cache: gradle
 
       # 1.2.<n>: this repo's run numbers restarted at 1, so offset by +4
-      # (run 3 -> 1.2.7, run 5 -> 1.2.9). Never goes negative.
+      # (run 3 -> 1.2.7, run 5 -> 1.2.9). Releases can also be created by hand, so
+      # skip every number whose tag already exists instead of failing at the end.
       - name: Version
-        run: echo "VERSION=1.2.$(( ${{ github.run_number }} + 4 ))" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=$(( ${{ github.run_number }} + 4 ))
+          while gh release view "v1.2.$N" >/dev/null 2>&1; do N=$((N + 1)); done
+          echo "VERSION=1.2.$N" >> "$GITHUB_ENV"
 
       - name: Build release APK
         run: |
@@ -55,6 +62,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          PRE=""
+          if [ "${{ github.ref_name }}" != "main" ]; then PRE="--prerelease"; fi
           gh release create v$VERSION PureBook.apk \
             --title "PureBook v$VERSION" \
-            --generate-notes --target "${{ github.sha }}"
+            --generate-notes --target "${{ github.sha }}" $PRE
