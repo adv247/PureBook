@@ -47,6 +47,8 @@ class MainViewModel(
             Script(true, R.raw.copy_post_text, "copy_post_text.js"),
             Script(true, R.raw.text_select, "text_select.js"),
             Script(true, R.raw.link_privacy, "link_privacy.js"),
+            Script(true, R.raw.video_resume, "video_resume.js"), // remembers where a video / reel was
+            Script(true, R.raw.video_seek, "video_seek.js"), // -15 s / +15 s / +30 s bar
             Script(settings.stickyNavbar.value, R.raw.sticky_navbar, "sticky_navbar.js"),
             Script(settings.reelControls.value, R.raw.reel_controls, "reel_controls.js"),
             Script(settings.reelControls.value && settings.reelGestures.value, R.raw.reel_gestures, "reel_gestures.js"),
