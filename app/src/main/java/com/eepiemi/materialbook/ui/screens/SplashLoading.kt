@@ -22,12 +22,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.eepiemi.materialbook.R
+
+// Same logo and background as the launcher icon (mipmap-anydpi-v26/ic_launcher.xml): the PureBook vector on #021825.
+private val SPLASH_ICON_BACKGROUND = Color(0xFF021825)
 
 @Composable
 fun SplashLoading(progress: Float) {
@@ -43,11 +45,11 @@ fun SplashLoading(progress: Float) {
         Box(
             modifier = Modifier
                 .size(80.dp)
-                .background(colorResource(id = R.color.ic_launcher_background), shape = RoundedCornerShape(32.dp)),
+                .background(SPLASH_ICON_BACKGROUND, shape = RoundedCornerShape(32.dp)),
             contentAlignment = Alignment.Center
         ) {
             Image(
-                painter = painterResource(R.drawable.ic_launcher_foreground),
+                painter = painterResource(R.drawable.ic_purebook_foreground),
                 contentDescription = null,
                 modifier = Modifier.size(80.dp),
             )
