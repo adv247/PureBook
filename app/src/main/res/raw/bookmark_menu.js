@@ -8,13 +8,31 @@
       label: 'Lưu vào PureBook',
       noLink: 'Không tìm thấy link của bài viết',
       noLinkDebug: 'Không tìm thấy link. Đã sao chép thông tin gỡ lỗi, hãy dán gửi cho nhà phát triển',
-      fail: 'Không lưu được bookmark'
+      fail: 'Không lưu được bookmark',
+      sheetTitle: 'Lưu vào PureBook',
+      folder: 'Thư mục',
+      unfiled: 'Chưa phân loại',
+      newFolder: 'Hoặc tạo thư mục mới…',
+      tags: 'Thẻ',
+      newTags: 'Thẻ mới, cách nhau bằng dấu phẩy…',
+      save: 'Lưu',
+      cancel: 'Hủy',
+      ask: 'Luôn hỏi khi lưu'
     }
     : {
       label: 'Save to PureBook',
       noLink: 'Could not find the post link',
       noLinkDebug: 'Could not find the post link. Debug info copied, paste it to the developer',
-      fail: 'Could not save the bookmark'
+      fail: 'Could not save the bookmark',
+      sheetTitle: 'Save to PureBook',
+      folder: 'Folder',
+      unfiled: 'Unfiled',
+      newFolder: 'Or create a new folder…',
+      tags: 'Tags',
+      newTags: 'New tags, separated by commas…',
+      save: 'Save',
+      cancel: 'Cancel',
+      ask: 'Always ask when saving'
     };
 
   var POST_SELECTOR = 'div[role="article"]';
@@ -40,6 +58,145 @@
   var lastPost = null;
   var lastAt = 0;
   var lastDump = 0;
+
+
+  // What the app already has, so the save sheet can offer it (the app answers a bookmarkMeta call).
+  var meta = { folders: [], tags: [] };
+  var metaAt = 0;
+
+  window.__pbMeta = function (m) {
+    if (m && typeof m === 'object') meta = { folders: m.folders || [], tags: m.tags || [] };
+  };
+
+  function requestMeta() {
+    if (Date.now() - metaAt < 1500) return;
+    metaAt = Date.now();
+    if (window.FaceboostPage && window.FaceboostPage.postMessage) {
+      window.FaceboostPage.postMessage(JSON.stringify({ call: 'bookmarkMeta' }));
+    }
+  }
+
+  function store(key, value) {
+    try {
+      if (value === undefined) return localStorage.getItem(key) || '';
+      localStorage.setItem(key, value);
+    } catch (e) {}
+    return '';
+  }
+
+  function el(tag, css, text) {
+    var e = document.createElement(tag);
+    if (css) e.style.cssText = css;
+    if (text) e.textContent = text;
+    return e;
+  }
+
+  function chipCss(on) {
+    return 'margin:4px 6px 4px 0;padding:7px 12px;border-radius:16px;font:13px sans-serif;color:#fff;border:1px solid ' +
+      (on ? '#2374e1' : '#4a4c4f') + ';background:' + (on ? '#2374e1' : 'transparent');
+  }
+
+  function field(placeholder) {
+    var i = el('input', 'width:100%;box-sizing:border-box;margin:6px 0;padding:10px;border-radius:8px;border:1px solid #4a4c4f;' +
+      'background:#18191a;color:#e4e6eb;font:14px sans-serif');
+    i.type = 'text';
+    i.placeholder = placeholder;
+    ['keydown', 'keyup', 'keypress'].forEach(function (n) {
+      i.addEventListener(n, function (e) { e.stopPropagation(); });
+    });
+    return i;
+  }
+
+  function parseTags(raw) {
+    return raw.split(/[,;\n]/).map(function (t) {
+      return t.replace(/^#+/, '').trim().replace(/\s+/g, '-').slice(0, 32);
+    }).filter(Boolean);
+  }
+
+  function remember(list, name) {
+    if (name && list.indexOf(name) === -1) list.push(name);
+  }
+
+  function commit(info, folder, tags) {
+    info.folder = folder;
+    info.tags = tags;
+    remember(meta.folders, folder);
+    tags.forEach(function (t) { remember(meta.tags, t); });
+    if (!send(info)) toast(T.fail);
+  }
+
+  // Bottom sheet: pick a folder and tags that exist, or type new ones, then save.
+  function ask(info) {
+    var folder = store('pb_last_folder');
+    var picked = {};
+    var overlay = el('div', 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483646;background:rgba(0,0,0,.55)');
+    var sheet = el('div', 'position:absolute;left:0;right:0;bottom:0;max-height:85vh;overflow:auto;box-sizing:border-box;' +
+      'padding:16px 16px 22px;border-radius:16px 16px 0 0;background:#242526;color:#e4e6eb;font:14px/1.4 sans-serif');
+    var close = function () { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); };
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+    sheet.addEventListener('click', function (e) { e.stopPropagation(); });
+
+    sheet.appendChild(el('div', 'font-size:17px;font-weight:700;margin-bottom:10px', T.sheetTitle));
+    sheet.appendChild(el('div', 'font-weight:600;margin:6px 0 2px', T.folder));
+    var folders = [''].concat(meta.folders);
+    remember(folders, folder);
+    var folderChips = folders.map(function (name) {
+      var b = el('button', '', name || T.unfiled);
+      b.type = 'button';
+      b.addEventListener('click', function () { folder = name; paintFolders(); });
+      sheet.appendChild(b);
+      return { b: b, name: name };
+    });
+    function paintFolders() {
+      folderChips.forEach(function (c) { c.b.style.cssText = chipCss(c.name === folder); });
+    }
+    paintFolders();
+    var newFolder = field(T.newFolder);
+    sheet.appendChild(newFolder);
+
+    sheet.appendChild(el('div', 'font-weight:600;margin:10px 0 2px', T.tags));
+    meta.tags.forEach(function (name) {
+      var b = el('button', '', '#' + name);
+      b.type = 'button';
+      b.style.cssText = chipCss(false);
+      b.addEventListener('click', function () {
+        picked[name] = !picked[name];
+        b.style.cssText = chipCss(!!picked[name]);
+      });
+      sheet.appendChild(b);
+    });
+    var newTags = field(T.newTags);
+    sheet.appendChild(newTags);
+
+    var askBox = el('input');
+    askBox.type = 'checkbox';
+    askBox.checked = true;
+    var askRow = el('label', 'display:flex;align-items:center;gap:8px;margin:10px 0');
+    askRow.appendChild(askBox);
+    askRow.appendChild(el('span', '', T.ask));
+    sheet.appendChild(askRow);
+
+    var row = el('div', 'display:flex;gap:10px;justify-content:flex-end');
+    var cancel = el('button', 'padding:10px 18px;border-radius:8px;border:0;background:#3a3b3c;color:#e4e6eb;font:600 14px sans-serif', T.cancel);
+    var save = el('button', 'padding:10px 22px;border-radius:8px;border:0;background:#2374e1;color:#fff;font:600 14px sans-serif', T.save);
+    cancel.type = 'button';
+    save.type = 'button';
+    cancel.addEventListener('click', close);
+    save.addEventListener('click', function () {
+      var chosen = newFolder.value.trim() || folder;
+      var tags = Object.keys(picked).filter(function (t) { return picked[t]; });
+      parseTags(newTags.value).forEach(function (t) { remember(tags, t); });
+      store('pb_last_folder', chosen);
+      store('pb_ask', askBox.checked ? '1' : '0');
+      close();
+      commit(info, chosen, tags);
+    });
+    row.appendChild(cancel);
+    row.appendChild(save);
+    sheet.appendChild(row);
+    overlay.appendChild(sheet);
+    document.body.appendChild(overlay);
+  }
 
   function norm(s) { return (s || '').trim().toLowerCase(); }
 
@@ -351,7 +508,8 @@
       toast(copied ? T.noLinkDebug : T.noLink);
       return;
     }
-    if (!send(info)) toast(T.fail);
+    if (store('pb_ask') === '0') commit(info, store('pb_last_folder'), []);
+    else ask(info);
   }
 
   function findLabelElement(root, labels) {
@@ -449,6 +607,7 @@
     var post = t.closest(POST_SELECTOR) || t.closest(POST_FALLBACK);
     lastPost = post;
     lastAt = post ? Date.now() : 0;
+    if (post) requestMeta();
   }
 
   document.addEventListener('pointerdown', onTap, true);

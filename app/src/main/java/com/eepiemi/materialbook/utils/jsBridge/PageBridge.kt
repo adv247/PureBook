@@ -50,15 +50,19 @@ fun installPageBridges(webView: WebView, bridges: PageBridges) {
         if (!isMainFrame) return@addWebMessageListener
         val host = sourceOrigin.host?.lowercase() ?: return@addWebMessageListener
         if (listOf("facebook.com", "messenger.com").none { host == it || host.endsWith(".$it") }) return@addWebMessageListener
-        message.data?.let { dispatchPageMessage(it, bridges) }
+        message.data?.let { data ->
+            // An answer for the page is a script run in this WebView, on its UI thread.
+            dispatchPageMessage(data, bridges) { js -> webView.post { webView.evaluateJavascript(js, null) } }
+        }
     }
 }
 
 /**
  * Runs one page message, `{"call": name, ...}`, on [bridges]. Unknown calls, calls to a bridge
- * this page doesn't have and malformed messages are ignored. Returns whether one ran.
+ * this page doesn't have and malformed messages are ignored. Returns whether one ran. [reply]
+ * runs a script in the page, for the calls that answer it (null: those calls are ignored).
  */
-fun dispatchPageMessage(data: String, bridges: PageBridges): Boolean {
+fun dispatchPageMessage(data: String, bridges: PageBridges, reply: ((String) -> Unit)? = null): Boolean {
     val msg = runCatching { JSONObject(data) }.getOrNull() ?: return false
     when (msg.optString("call")) {
         "openSettings" -> bridges.settings?.onSettingsToggle() ?: return false
@@ -82,7 +86,14 @@ fun dispatchPageMessage(data: String, bridges: PageBridges): Boolean {
             // The "Save to PureBook" row of a post menu: only a Facebook web page can be saved.
             val clipboard = bridges.clipboard ?: return false
             if (appLinkUrl(msg.optString("url")) == null) return false
-            clipboard.saveBookmark(data)
+            // Reading and rewriting the saved list is file work: not on the UI thread.
+            Thread { clipboard.saveBookmark(data) }.start()
+        }
+        "bookmarkMeta" -> {
+            // The folders and tags the save sheet offers; the answer goes back to the page.
+            val clipboard = bridges.clipboard ?: return false
+            val answer = reply ?: return false
+            Thread { answer("window.__pbMeta&&window.__pbMeta(" + clipboard.bookmarkMeta() + ")") }.start()
         }
         "bgAudio" -> bridges.bgAudio?.set(msg.optBoolean("on")) ?: return false
         "shareLink" -> {
