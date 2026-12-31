@@ -36,18 +36,19 @@ extensions.configure<ApplicationExtension> {
         // local `./gradlew assembleDebug`, etc).
         val overrideVersion = (project.findProperty("versionNameOverride") as String?)
             ?.takeIf { it.isNotBlank() }
+        // Every build (release, PR build, local) carries the same versionCode on purpose. Android refuses to
+        // install an APK with a lower versionCode over a higher one, which used to force an uninstall when
+        // switching between a PR build and a release, or going back to an older build. An equal versionCode
+        // installs over the existing app in either direction (same signing key, so data is kept). The app
+        // compares versionName, not versionCode, to offer updates (see UpdateChecker.isNewer). It stays
+        // under Google Play's 2_100_000_000 limit and above every code used before (1.2.33 was 1_002_033).
+        val fixedVersionCode = 2_000_000_000
         if (overrideVersion != null) {
             versionName = overrideVersion
-            val parts = overrideVersion.split(".").map { it.toIntOrNull() ?: 0 }
-            val major = parts.getOrElse(0) { 0 }
-            val minor = parts.getOrElse(1) { 0 }
-            val patch = parts.getOrElse(2) { 0 }
-            // 3-digit budget each for minor/patch before any collision risk
-            // (e.g. v1.0.100 and v1.1.0 must never produce the same code).
-            versionCode = major * 1_000_000 + minor * 1_000 + patch
+            versionCode = fixedVersionCode
         } else {
             versionName = "1.1.0"
-            versionCode = 1001000
+            versionCode = fixedVersionCode
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
