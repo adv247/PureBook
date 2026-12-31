@@ -47,6 +47,7 @@ class MainViewModel(
             Script(true, R.raw.copy_post_text, "copy_post_text.js"),
             Script(true, R.raw.text_select, "text_select.js"),
             Script(true, R.raw.link_privacy, "link_privacy.js"),
+            Script(true, R.raw.post_payload, "post_payload.js"), // the link of a post, from the page's own data
             Script(true, R.raw.bookmark_menu, "bookmark_menu.js"), // "Save to PureBook" row in a post's menu
             Script(true, R.raw.video_resume, "video_resume.js"), // remembers where a video / reel was
             Script(true, R.raw.video_seek, "video_seek.js"), // -15 s / +15 s / +30 s bar

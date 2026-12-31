@@ -62,6 +62,7 @@
 
   var lastPost = null;
   var lastMenu = null;
+  var lastTextLen = 0;
   var lastAt = 0;
   var lastDump = 0;
 
@@ -538,7 +539,18 @@
     return page + (page.indexOf('?') === -1 ? '?' : '&') + 'pb_post=' + hashOf(text + '|' + Date.now());
   }
 
-  function findLink(post) {
+  // The page's own data about its posts (post_payload.js): on m.facebook.com a post has no link in the page
+  // at all, so this is the only place its address exists. Asked by the post's text.
+  function payloadLink(text) {
+    var api = window.__pbPayload;
+    if (!api || !api.link) return '';
+    var url = '';
+    try { url = api.link(text) || ''; } catch (e) { return ''; }
+    if (!url || !STRONG_HREF.test(url)) return '';
+    return cleanUrl(url);
+  }
+
+  function findLink(post, text) {
     var found = '';
     try { found = timeElementLink(lastTap || post); } catch (e) {}
     if (found) return found;
@@ -559,6 +571,8 @@
     try { found = photoPostLink(post); } catch (e) {}
     if (found) return found;
     try { found = anchorLink(post, PHOTO_HREF); } catch (e) {}
+    if (found) return found;
+    try { found = payloadLink(text); } catch (e) {}
     if (found) return found;
     // Already on the post's own page: its address is the link.
     var here = location.pathname + location.search;
@@ -637,10 +651,11 @@
 
   function collect(post) {
     var text = findText(post);
+    lastTextLen = text.length;
     var who = findPeople(post);
     var firstLine = text.split(String.fromCharCode(10))[0].trim().slice(0, 80);
     var title = (who.author ? who.author + (firstLine ? ': ' : '') : '') + firstLine;
-    var url = findLink(post);
+    var url = findLink(post, text);
     var approx = false;
     if (!url) {
       try { url = profileFallback(post, who, text); approx = !!url; } catch (e) {}
@@ -776,14 +791,15 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 10,
+      version: 11,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
       tapAncestors: (function () { var o = [], e = lastTap; for (var q = 0; q < 8 && e; q++, e = e.parentElement) o.push(e.tagName + (e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '')); return o; })(),
       fiber: (function () { try { var e = lastTap || post, out = []; for (var q = 0; q < 6 && e; q++, e = e.parentElement) { var k = Object.keys(e).filter(function (x) { return x.indexOf('__react') === 0; }); if (k.length) { var f = e[k[0]], p = f && (f.memoizedProps || f.pendingProps); out.push(q + ':' + (p ? Object.keys(p).slice(0, 12).join(',') : '-')); } } return out; } catch (x) { return String(x); } })(),
       time: timeInfo,
-      share: shareTrace,
+      payload: payloadInfo(),
+      textLen: lastTextLen,
       buttons: buttonTexts(post),
       menu: lastMenu,
       elements: all.length,
@@ -794,6 +810,17 @@
       skeleton: skeleton(post, 7, 3500),
       headerSkeleton: (function () { try { var hd = headerOf(lastTap || post); return hd ? skeleton(hd.box, 6, 2000) : ''; } catch (x) { return ''; } })()
     }, null, 1);
+  }
+
+  // What post_payload.js saw in the page's own data, for the debug note.
+  function payloadInfo() {
+    try {
+      if (!window.__pbPayload || !window.__pbPayload.stats) return null;
+      var s = window.__pbPayload.stats();
+      return { scripts: s.scripts, chars: s.chars, urls: s.urls, stories: s.stories, entries: s.entries, sample: s.sample };
+    } catch (e) {
+      return null;
+    }
   }
 
   // The debug info as one compact line for the bookmark's note: small enough for the app (20000 characters per save).
@@ -870,89 +897,18 @@
     setTimeout(function () { done(cap.end()); }, 400);
   }
 
-  var SHARE_LABELS = ['chia sẻ', 'share'];
-  var shareTrace = '';
-
-  // Short texts of the buttons that are on the page but outside the post (the share sheet), to see what it offers.
-  function sheetLabels(post) {
-    var out = [];
-    try {
-      var nodes = document.querySelectorAll('[role="button"], [role="menuitem"], button, a[href]');
-      for (var i = 0; i < nodes.length && out.length < 20; i++) {
-        if (post.contains(nodes[i])) continue;
-        var t = (nodes[i].innerText || nodes[i].textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30);
-        if (t) out.push(t);
-      }
-    } catch (e) {}
-    return out;
-  }
-
-  function findShareButton(post) {
-    var nodes = post.querySelectorAll('[role="button"], button');
-    var hit = null;
-    for (var i = 0; i < nodes.length; i++) {
-      if (nested(nodes[i], post)) continue;
-      var t = norm((nodes[i].innerText || nodes[i].textContent || '').replace(/\s+/g, ' '));
-      var a = norm(nodes[i].getAttribute('aria-label'));
-      if (SHARE_LABELS.indexOf(t) !== -1 || SHARE_LABELS.indexOf(a.split(',')[0].trim()) !== -1) hit = nodes[i];
-    }
-    return hit;
-  }
-
-  // The "..." menu of a mobile post has no Copy link row, but the Share sheet has one: open it from the post's
-  // action bar, press Copy link there (the clipboard is caught), close the sheet.
-  function shareCopyLink(post, done) {
-    var btn = null;
-    try { btn = findShareButton(post); } catch (e) {}
-    if (!btn) {
-      shareTrace = 'noShareButton';
-      done('');
-      return;
-    }
-    var cap = beginCapture();
-    var tries = 0;
-    press(btn);
-    (function wait() {
-      var label = null;
-      try { label = findLabelElement(document.body, COPY_LABELS); } catch (e) {}
-      if (label && !post.contains(label)) {
-        press(rowOf(label));
-        setTimeout(function () {
-          var url = cap.end();
-          shareTrace = url ? 'ok' : 'copiedNothing:' + sheetLabels(post).join('|');
-          closeMenu();
-          done(url);
-        }, 450);
-        return;
-      }
-      if (++tries > 20) {
-        cap.end();
-        shareTrace = 'noCopyRow:' + sheetLabels(post).join('|');
-        closeMenu();
-        done('');
-        return;
-      }
-      setTimeout(wait, 150);
-    })();
-  }
-
   function savePost(post, copyRow) {
     var info = null;
     try { info = collect(post); } catch (e) {}
-    if (info && info.url && info.approx) {
-      var resolved = function (url) {
+    // A "Copy link" row in the "..." menu itself gives the exact link: press it with the clipboard caught.
+    if (info && info.url && info.approx && copyRow && copyRow.isConnected) {
+      captureCopiedLink(copyRow, function (url) {
         if (url) {
           info.url = url;
           info.approx = false;
         }
         finishSave(post, info);
-      };
-      if (copyRow && copyRow.isConnected) {
-        captureCopiedLink(copyRow, resolved);
-      } else {
-        // Let the "..." menu close first.
-        setTimeout(function () { shareCopyLink(post, resolved); }, 350);
-      }
+      });
       return;
     }
     finishSave(post, info);
