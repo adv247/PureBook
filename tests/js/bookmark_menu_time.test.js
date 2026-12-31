@@ -103,10 +103,12 @@ test('a box holding the name and the time is pressed when it is the only one', (
 });
 
 test('invisible marks around a time are ignored', () => {
-    // The exact label Facebook put in the header of the failing post.
+    // The exact labels Facebook put in the header of the failing posts.
     assert.equal(timeScore('\u200c\u200e12 phút\u200e'), 0);
     assert.equal(timeScore('\u200eHôm qua lúc 9:00\u200e'), 0);
-    assert.equal(timeScore('\u200eNguyễn Trung\u200c\u200e\u200c\u200e12 phút\u200e'), -1);
+    // A name glued to the time by those marks is still a time box, but one step behind the time alone.
+    assert.equal(timeScore('\u200eNguyễn Trung\u200c\u200e\u200c\u200e12 phút\u200e'), 1);
+    assert.equal(timeScore('Đặng Văn Tiến10 giờ'), 1);
 });
 
 test('the time is found next to a name carrying the same marks', () => {
@@ -116,4 +118,38 @@ test('the time is found next to a name carrying the same marks', () => {
     const found = targetIn([container, name, time]);
     assert.equal(found.text, '12 phút');
     assert.equal(found.el, time);
+});
+
+test('a page showing one post gives that post as the link', () => {
+    const hooks = {};
+    load('bookmark_menu.js', {
+        document: makeDocument(),
+        location: {
+            href: 'https://m.facebook.com/story.php?story_fbid=2506721030127230&id=156919225107434&__tn__=%2EH-R',
+            pathname: '/story.php',
+            search: '?story_fbid=2506721030127230&id=156919225107434&__tn__=%2EH-R',
+            origin: 'https://m.facebook.com',
+        },
+        navigator: { language: 'vi' },
+        MutationObserver: class { observe() {} },
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        __pbTestHooks: hooks,
+    });
+    assert.equal(
+        hooks.postLinkHere(),
+        'https://m.facebook.com/story.php?story_fbid=2506721030127230&id=156919225107434',
+    );
+});
+
+test('a feed or group page is not a post, so nothing is taken from the address', () => {
+    const hooks = {};
+    load('bookmark_menu.js', {
+        document: makeDocument(),
+        location: { href: 'https://m.facebook.com/', pathname: '/', search: '', origin: 'https://m.facebook.com' },
+        navigator: { language: 'vi' },
+        MutationObserver: class { observe() {} },
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        __pbTestHooks: hooks,
+    });
+    assert.equal(hooks.postLinkHere(), '');
 });

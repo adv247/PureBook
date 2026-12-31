@@ -435,7 +435,7 @@
   // A time box: the smallest box whose own text is a time, or one that ends with a time because the author's
   // name sits in the same box ("J2TEAM Community 22 phút"). Measured on m.facebook.com: the header keeps the
   // name and the time in boxes of their own, so matching only whole text nodes missed the time entirely.
-  var TIME_TAIL = /(?:^|[\s\u00b7\u2022])(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|secs?|mins?|hrs?|hours?|days?|weeks?|s|m|h|d|w|y)|hôm qua(?: lúc .*)?|vừa xong|yesterday(?: at .*)?|just now)$/i;
+  var TIME_TAIL = /(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|secs?|mins?|hrs?|hours?|days?|weeks?|s|m|h|d|w|y)|hôm qua(?: lúc .*)?|vừa xong|yesterday(?: at .*)?|just now)$/i;
 
   // Facebook wraps names and times in invisible direction and joining marks: the header of one post reads
   // "\u200eNguy\u1ec5n Trung\u200c\u200e\u200c\u200e12 ph\u00fat\u200e". They make a time look like part of a name and stop any
@@ -628,6 +628,16 @@
       if (here.indexOf(PAGE_MARKERS[i]) !== -1) return true;
     }
     return false;
+  }
+
+  // The address of the post being read, when the page shows one post: that address is the post's link.
+  function postLinkHere() {
+    try {
+      if (!pageIsPost()) return '';
+      return cleanUrl(location.href) || '';
+    } catch (e) {
+      return '';
+    }
   }
 
   // The time under the author's name: pressing it opens the post. Not the name, which opens a profile.
@@ -983,7 +993,7 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 14,
+      version: 15,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
@@ -1128,6 +1138,13 @@
   function savePost(post, copyRow) {
     var info = null;
     try { info = collect(post); } catch (e) {}
+    // Already looking at one post: its own address is the post's link, so nothing has to be opened.
+    var here = postLinkHere();
+    if (info && here) {
+      info.url = here;
+      info.approx = false;
+      delete info.note;
+    }
     if (info && info.url && !info.approx) {
       finishSave(post, info);
       return;
@@ -1288,6 +1305,7 @@
   if (window.__pbTestHooks && typeof window.__pbTestHooks === 'object') {
     window.__pbTestHooks.timeScore = timeScore;
     window.__pbTestHooks.timeTargetIn = timeTargetIn;
+    window.__pbTestHooks.postLinkHere = postLinkHere;
   }
 
   try { resumePending(); } catch (e) {}
