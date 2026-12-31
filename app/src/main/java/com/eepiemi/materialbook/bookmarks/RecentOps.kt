@@ -83,7 +83,10 @@ object RecentOps {
     /** Drops what is older than 7 days. */
     fun purge(list: List<RecentPost>, now: Long): List<RecentPost> = list.filter { now - it.seenAt <= TTL_MS }
 
-    /** Adds posts seen just now (only those with a real link), purges old ones and applies the cap. */
+    /**
+     * Adds posts seen just now (only those with a real link), purges old ones and applies the cap. Posts of
+     * one batch share the same time, so the one later in [incoming] counts as the newer.
+     */
     fun record(list: List<RecentPost>, incoming: List<RecentPost>, now: Long): List<RecentPost> {
         val byKey = LinkedHashMap<String, RecentPost>()
         purge(list, now).forEach { byKey[key(it.url)] = it }
@@ -101,7 +104,8 @@ object RecentOps {
                 seenAt = now,
             )
         }
-        return sorted(byKey.values.toList()).take(MAX_ITEMS)
+        // The sort is stable: reversing first puts the most recently added of equal times on top.
+        return sorted(byKey.values.toList().asReversed()).take(MAX_ITEMS)
     }
 
     fun remove(list: List<RecentPost>, url: String): List<RecentPost> {
