@@ -47,7 +47,9 @@
   var POST_FALLBACK = 'div[data-tracking-duration-id]';
   var TEXT_SELECTORS = ['[data-ad-preview="message"]', '.userContent', '.story_body_container', '.native-text'];
   var PAGE_MARKERS = ['/posts/', 'permalink', 'story_fbid', '/videos/', '/reel/', '/watch', '/share/'];
-  var KEEP_PARAMS = ['story_fbid', 'id', 'fbid', 'v', 'set', 'multi_permalinks'];
+  // set= is left out on purpose: on a photo address it names the gallery the photo sits in, so the bookmark
+  // would open the gallery instead of the post.
+  var KEEP_PARAMS = ['story_fbid', 'id', 'fbid', 'v', 'multi_permalinks'];
   var SAVE_LABELS = [
     'save post', 'unsave post', 'lưu bài viết', 'bỏ lưu bài viết',
     'save video', 'unsave video', 'lưu video', 'bỏ lưu video',
@@ -139,7 +141,7 @@
   }
 
   // Bottom sheet: pick a folder and tags that exist, or type new ones, then save.
-  function ask(info) {
+  function ask(info, done, cancelled) {
     var folder = store('pb_last_folder');
     var picked = {};
     var overlay = el('div', 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483646;background:rgba(0,0,0,.55)');
@@ -194,7 +196,10 @@
     var save = el('button', 'padding:10px 22px;border-radius:8px;border:0;background:#2374e1;color:#fff;font:600 14px sans-serif', T.save);
     cancel.type = 'button';
     save.type = 'button';
-    cancel.addEventListener('click', close);
+    cancel.addEventListener('click', function () {
+      close();
+      if (cancelled) cancelled();
+    });
     save.addEventListener('click', function () {
       var chosen = newFolder.value.trim() || folder;
       var tags = Object.keys(picked).filter(function (t) { return picked[t]; });
@@ -203,6 +208,7 @@
       store('pb_ask', askBox.checked ? '1' : '0');
       close();
       commit(info, chosen, tags);
+      if (done) done();
     });
     row.appendChild(cancel);
     row.appendChild(save);
@@ -620,21 +626,59 @@
     try { localStorage.removeItem(PENDING); } catch (e) {}
   }
 
-  // On a page that shows one post, the page's own address is that post's link.
-  function pageIsPost() {
-    var here = (location.pathname || '') + (location.search || '');
-    if (!here) here = location.href || '';
+  // An address that names one post, so the page showing it is that post's page.
+  function postUrlLike(href) {
+    var here = String(href || '');
+    if (!here) return false;
     for (var i = 0; i < PAGE_MARKERS.length; i++) {
       if (here.indexOf(PAGE_MARKERS[i]) !== -1) return true;
     }
     return false;
   }
 
+  // On a page that shows one post, the page's own address is that post's link.
+  function pageIsPost() {
+    var here = (location.pathname || '') + (location.search || '');
+    if (!here) here = location.href || '';
+    return postUrlLike(here);
+  }
+
+  // The address Facebook itself publishes for the page. The address bar is not enough: it can carry the
+  // gallery a photo belongs to, a tracking parameter, or the comment that was open, and then the bookmark
+  // opens something else than the post.
+  var CANON_SELECTORS = ['link[rel="canonical"]', 'meta[property="og:url"]', 'meta[name="og:url"]'];
+
+  function canonicalLink() {
+    for (var i = 0; i < CANON_SELECTORS.length; i++) {
+      var node = null;
+      try { node = document.querySelector(CANON_SELECTORS[i]); } catch (e) { node = null; }
+      if (!node || !node.getAttribute) continue;
+      var raw = node.getAttribute('href') || node.getAttribute('content') || '';
+      if (!raw || !postUrlLike(raw)) continue;
+      var clean = cleanUrl(raw);
+      if (clean && postUrlLike(clean)) return clean;
+    }
+    return '';
+  }
+
   // The address of the post being read, when the page shows one post: that address is the post's link.
   function postLinkHere() {
     try {
       if (!pageIsPost()) return '';
+      var canon = canonicalLink();
+      if (canon) return canon;
       return cleanUrl(location.href) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  // A short form of a saved address, so the toast can show which link was kept.
+  function pathOf(href) {
+    try {
+      var u = new URL(href, location.origin);
+      var s = (u.pathname || '/') + (u.search || '');
+      return s.length > 64 ? s.slice(0, 64) + '…' : s;
     } catch (e) {
       return '';
     }
@@ -689,6 +733,7 @@
     var from = location.href;
     var settled = false;
     var attempt = 0;
+    var candidate = '';
     // Facebook can change the address without loading a page, and then no new page runs to finish the
     // bookmark. Watching the address here catches that, as well as a press that goes to a profile.
     var watch = setInterval(function () {
@@ -701,6 +746,18 @@
         return;
       }
       if (location.href === from) return;
+      // A photo viewer or a profile page is not the post: taking its address would save a wrong link, so
+      // only an address that names a post is kept, once it has stayed the same for one more turn.
+      if (!pageIsPost()) {
+        candidate = '';
+        return;
+      }
+      var next = cleanUrl(location.href);
+      if (!next) return;
+      if (next !== candidate) {
+        candidate = next;
+        return;
+      }
       settled = true;
       clearInterval(watch);
       try { settlePending(p, from); } catch (e) {}
@@ -739,24 +796,52 @@
     pendingClear();
     var info = p.info;
     if (pageIsPost()) {
-      var url = cleanUrl(location.href);
+      var url = postLinkHere();
       if (url) {
         info.url = url;
         info.approx = false;
         delete info.note;
         delete info.nav;
-        commit(info, store('pb_last_folder'), []);
-        toast(T.savedExact);
-        if (from) setTimeout(function () { try { history.back(); } catch (e) {} }, 1500);
+        deliverSave(info, exactMessage(url), from);
         return;
       }
     }
     // Something else opened: keep the bookmark anyway, then go back to where the user was.
     info.approx = true;
     info.nav = 'otherPage';
-    commit(info, store('pb_last_folder'), []);
-    toast(T.tempNoCopy);
-    if (from) setTimeout(function () { try { history.back(); } catch (e) {} }, 1500);
+    deliverSave(info, T.tempNoCopy, from);
+  }
+
+  function exactMessage(url) {
+    var path = pathOf(url);
+    return path ? T.savedExact + ' · ' + path : T.savedExact;
+  }
+
+  // Saves a bookmark whose link was worked out while its post was opened, the same way a normal save goes:
+  // the folder and tag sheet is offered unless the user turned it off, and then the post is left again.
+  function deliverSave(info, message, from) {
+    var back = function () {
+      if (!from) return;
+      setTimeout(function () { try { history.back(); } catch (e) {} }, 900);
+    };
+    // Nothing to build a sheet on, or the user turned the sheet off: save straight away.
+    if (store('pb_ask') === '0' || !document.body) {
+      commit(info, store('pb_last_folder'), []);
+      if (message && document.body) toast(message);
+      back();
+      return;
+    }
+    // The sheet can only offer folders and tags the app has sent, so ask for them and wait a moment.
+    var start = Date.now();
+    requestMeta();
+    (function step() {
+      var ready = (meta.folders && meta.folders.length) || (meta.tags && meta.tags.length);
+      if (!ready && Date.now() - start < 900) {
+        setTimeout(step, 100);
+        return;
+      }
+      ask(info, function () { if (message) toast(message); back(); }, back);
+    })();
   }
 
   // Runs on the page the post opened: completes the bookmark that was put aside.
@@ -1020,8 +1105,12 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 16,
+      version: 17,
       page: location.href.slice(0, 160),
+      // Which address was available for this page: the one in the address bar, and the one Facebook
+      // publishes. That is what decides the link a bookmark gets.
+      here: (function () { try { return cleanUrl(location.href).slice(0, 160); } catch (x) { return ''; } })(),
+      canon: (function () { try { return canonicalLink().slice(0, 160); } catch (x) { return ''; } })(),
       root: post.tagName,
       rootAttrs: rootAttrs,
       tapAncestors: (function () { var o = [], e = lastTap; for (var q = 0; q < 8 && e; q++, e = e.parentElement) o.push(e.tagName + (e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '')); return o; })(),
@@ -1207,8 +1296,15 @@
       try { copiedTemp = copyText(debugInfo(post)); } catch (e) {}
       toast(copiedTemp ? T.temp : T.tempNoCopy);
     }
-    if (store('pb_ask') === '0') commit(info, store('pb_last_folder'), []);
-    else ask(info);
+    if (store('pb_ask') === '0') {
+      commit(info, store('pb_last_folder'), []);
+      // A save with the post's own link says which link it kept, so a wrong one is seen at once.
+      if (!info.approx) toast(exactMessage(info.url));
+    } else if (info.approx) {
+      ask(info);
+    } else {
+      ask(info, function () { toast(exactMessage(info.url)); });
+    }
   }
 
   function findLabelElement(root, labels) {
@@ -1333,6 +1429,9 @@
     window.__pbTestHooks.timeScore = timeScore;
     window.__pbTestHooks.timeTargetIn = timeTargetIn;
     window.__pbTestHooks.postLinkHere = postLinkHere;
+    window.__pbTestHooks.postUrlLike = postUrlLike;
+    window.__pbTestHooks.canonicalLink = canonicalLink;
+    window.__pbTestHooks.pathOf = pathOf;
   }
 
   try { resumePending(); } catch (e) {}
