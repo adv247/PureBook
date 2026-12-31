@@ -732,6 +732,20 @@
     return lines.join(String.fromCharCode(10)).slice(0, maxLen);
   }
 
+  // The short texts of the buttons in a post (Like, Comment, Share ...): UI labels, to see how the action bar is called.
+  function buttonTexts(post) {
+    var out = [];
+    try {
+      var nodes = post.querySelectorAll('[role="button"], button');
+      for (var i = 0; i < nodes.length && out.length < 30; i++) {
+        var t = (nodes[i].innerText || nodes[i].textContent || '').trim().replace(/\s+/g, ' ');
+        var a = nodes[i].getAttribute('aria-label') || '';
+        if ((t && t.length <= 24) || a) out.push((t.length <= 24 ? t : '') + (a ? '|' + a.slice(0, 30) : ''));
+      }
+    } catch (e) {}
+    return out;
+  }
+
   // What the post looks like to the script, without its text, for fixing the link search.
   function debugInfo(post) {
     var hrefs = [];
@@ -762,13 +776,15 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 8,
+      version: 9,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
       tapAncestors: (function () { var o = [], e = lastTap; for (var q = 0; q < 8 && e; q++, e = e.parentElement) o.push(e.tagName + (e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '')); return o; })(),
       fiber: (function () { try { var e = lastTap || post, out = []; for (var q = 0; q < 6 && e; q++, e = e.parentElement) { var k = Object.keys(e).filter(function (x) { return x.indexOf('__react') === 0; }); if (k.length) { var f = e[k[0]], p = f && (f.memoizedProps || f.pendingProps); out.push(q + ':' + (p ? Object.keys(p).slice(0, 12).join(',') : '-')); } } return out; } catch (x) { return String(x); } })(),
       time: timeInfo,
+      share: shareTrace,
+      buttons: buttonTexts(post),
       menu: lastMenu,
       elements: all.length,
       anchors: anchors.length,
@@ -804,57 +820,125 @@
     } catch (e) {}
   }
 
-  // Facebook's own "Copy link" row in the same menu gives the exact link of the post: press it while the
-  // clipboard writes are caught, so nothing is changed on the phone's clipboard.
-  function captureCopiedLink(rowEl, done) {
-    var got = '';
-    var hadWrite = false;
-    var ownWrite = null;
+  // Facebook's own "Copy link" gives the exact link of the post: press it while the clipboard writes are
+  // caught, so nothing is changed on the phone's clipboard. beginCapture() starts the catching, end() stops it
+  // and returns the link that was copied ('' when nothing was).
+  function beginCapture() {
+    var st = { got: '', hadWrite: false, ownWrite: null };
     var ownExec = Object.prototype.hasOwnProperty.call(document, 'execCommand');
-    try {
-      hadWrite = !!(navigator.clipboard && navigator.clipboard.writeText);
-      if (hadWrite && Object.prototype.hasOwnProperty.call(navigator.clipboard, 'writeText')) ownWrite = navigator.clipboard.writeText;
-      if (hadWrite) navigator.clipboard.writeText = function (t) { got = String(t); return Promise.resolve(); };
-    } catch (e) {}
     var realExec = document.execCommand;
+    try {
+      st.hadWrite = !!(navigator.clipboard && navigator.clipboard.writeText);
+      if (st.hadWrite && Object.prototype.hasOwnProperty.call(navigator.clipboard, 'writeText')) st.ownWrite = navigator.clipboard.writeText;
+      if (st.hadWrite) navigator.clipboard.writeText = function (t) { st.got = String(t); return Promise.resolve(); };
+    } catch (e) {}
     try {
       document.execCommand = function (cmd) {
         if (String(cmd).toLowerCase() === 'copy') {
           var field = document.activeElement;
           var picked = window.getSelection ? String(window.getSelection()) : '';
           if (!picked && field && typeof field.value === 'string') picked = field.value.substring(field.selectionStart || 0, field.selectionEnd || field.value.length);
-          got = got || picked;
+          st.got = st.got || picked;
           return true;
         }
         return realExec.apply(document, arguments);
       };
     } catch (e) {}
+    return {
+      end: function () {
+        try { if (st.hadWrite) { if (st.ownWrite) navigator.clipboard.writeText = st.ownWrite; else delete navigator.clipboard.writeText; } } catch (e) {}
+        try { if (ownExec) document.execCommand = realExec; else delete document.execCommand; } catch (e) {}
+        var m = String(st.got).trim().match(/https?:\/\/\S+/);
+        return m ? cleanUrl(m[0]) : '';
+      }
+    };
+  }
+
+  // A tap as the page sees it: the pointer and mouse events, then the click.
+  function press(target) {
     try {
       ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(function (n) {
-        rowEl.dispatchEvent(new MouseEvent(n, { bubbles: true, cancelable: true, view: window }));
+        target.dispatchEvent(new MouseEvent(n, { bubbles: true, cancelable: true, view: window }));
       });
-      rowEl.click();
+      target.click();
     } catch (e) {}
-    setTimeout(function () {
-      try { if (hadWrite) { if (ownWrite) navigator.clipboard.writeText = ownWrite; else delete navigator.clipboard.writeText; } } catch (e) {}
-      try { if (ownExec) document.execCommand = realExec; else delete document.execCommand; } catch (e) {}
-      var text = String(got).trim();
-      var m = text.match(/https?:\/\/\S+/);
-      done(m ? cleanUrl(m[0]) : '');
-    }, 400);
+  }
+
+  function captureCopiedLink(rowEl, done) {
+    var cap = beginCapture();
+    press(rowEl);
+    setTimeout(function () { done(cap.end()); }, 400);
+  }
+
+  var SHARE_LABELS = ['chia sẻ', 'share'];
+  var shareTrace = '';
+
+  function findShareButton(post) {
+    var nodes = post.querySelectorAll('[role="button"], button');
+    var hit = null;
+    for (var i = 0; i < nodes.length; i++) {
+      if (nested(nodes[i], post)) continue;
+      var t = norm((nodes[i].innerText || nodes[i].textContent || '').replace(/\s+/g, ' '));
+      var a = norm(nodes[i].getAttribute('aria-label'));
+      if (SHARE_LABELS.indexOf(t) !== -1 || SHARE_LABELS.indexOf(a) !== -1) hit = nodes[i];
+    }
+    return hit;
+  }
+
+  // The "..." menu of a mobile post has no Copy link row, but the Share sheet has one: open it from the post's
+  // action bar, press Copy link there (the clipboard is caught), close the sheet.
+  function shareCopyLink(post, done) {
+    var btn = null;
+    try { btn = findShareButton(post); } catch (e) {}
+    if (!btn) {
+      shareTrace = 'noShareButton';
+      done('');
+      return;
+    }
+    var cap = beginCapture();
+    var tries = 0;
+    press(btn);
+    (function wait() {
+      var label = null;
+      try { label = findLabelElement(document.body, COPY_LABELS); } catch (e) {}
+      if (label && !post.contains(label)) {
+        press(rowOf(label));
+        setTimeout(function () {
+          var url = cap.end();
+          shareTrace = url ? 'ok' : 'copiedNothing';
+          closeMenu();
+          done(url);
+        }, 450);
+        return;
+      }
+      if (++tries > 20) {
+        cap.end();
+        shareTrace = 'noCopyRow';
+        closeMenu();
+        done('');
+        return;
+      }
+      setTimeout(wait, 150);
+    })();
   }
 
   function savePost(post, copyRow) {
     var info = null;
     try { info = collect(post); } catch (e) {}
-    if (info && info.url && info.approx && copyRow && copyRow.isConnected) {
-      captureCopiedLink(copyRow, function (url) {
+    if (info && info.url && info.approx) {
+      var resolved = function (url) {
         if (url) {
           info.url = url;
           info.approx = false;
         }
         finishSave(post, info);
-      });
+      };
+      if (copyRow && copyRow.isConnected) {
+        captureCopiedLink(copyRow, resolved);
+      } else {
+        // Let the "..." menu close first.
+        setTimeout(function () { shareCopyLink(post, resolved); }, 350);
+      }
       return;
     }
     finishSave(post, info);
