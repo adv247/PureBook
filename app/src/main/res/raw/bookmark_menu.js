@@ -321,6 +321,74 @@
     return '';
   }
 
+
+  var TIME_TEXT = /^(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|s|m|h|d|w|y|min|mins|hr|hrs|sec|secs|hour|hours|day|days|week|weeks)\b|hôm qua|vừa xong|yesterday|just now|now)/i;
+  var lastTap = null;
+
+  // Mobile layouts put the header (name, time, "...") outside the article node: climb from the tapped element.
+  function climbLink(start) {
+    var el = start;
+    for (var up = 0; up < 14 && el && el !== document.body; up++, el = el.parentElement) {
+      if (el.querySelectorAll(POST_SELECTOR).length > 1) break;
+      var found = '';
+      try { found = anchorLink(el, STRONG_HREF); } catch (e) {}
+      if (found) return found;
+      try { found = timeLink(el); } catch (e) {}
+      if (found) return found;
+      var acc = {};
+      var attrs = el.attributes;
+      for (var k = 0; k < attrs.length; k++) {
+        var v = attrs[k].value;
+        if (!SKIP_ATTRS[attrs[k].name.toLowerCase()] && v && v.length > 8 && v.length < 6000) {
+          found = urlFromText(v);
+          if (found) return found;
+          grabIds(v, acc);
+        }
+      }
+      found = urlFromIds(acc);
+      if (found) return found;
+    }
+    return '';
+  }
+
+  // The "1 giờ" / "Yesterday" link under the author's name is the post's own link.
+  function timeLink(root) {
+    var nodes = root.querySelectorAll('a[href]');
+    for (var i = 0; i < nodes.length; i++) {
+      var a = nodes[i];
+      var label = (a.innerText || a.textContent || '').trim();
+      var href = a.getAttribute('href') || '';
+      var timed = TIME_TEXT.test(label) || !!a.querySelector('abbr, time') || TIME_TEXT.test(a.getAttribute('aria-label') || '');
+      if (timed && href.length > 1 && href.charAt(0) !== '#') {
+        var clean = cleanUrl(href);
+        if (clean) return clean;
+      }
+    }
+    return '';
+  }
+
+  function hashOf(s) {
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+
+  // Last resort: keep the post by its author's page link plus its text, so nothing is lost.
+  function profileFallback(post, who, text) {
+    var nodes = post.querySelectorAll('h2 a[href], h3 a[href], h4 a[href], strong a[href]');
+    var scope = lastTap ? lastTap.closest('[role="article"], div') : null;
+    if (!nodes.length && scope) nodes = scope.parentElement ? scope.parentElement.querySelectorAll('h2 a[href], h3 a[href], h4 a[href], strong a[href]') : nodes;
+    for (var i = 0; i < nodes.length; i++) {
+      var href = nodes[i].getAttribute('href') || '';
+      if (href.length < 2 || href.charAt(0) === '#') continue;
+      var clean = cleanUrl(href);
+      if (!clean) continue;
+      var key = hashOf(text + '|' + who.author + '|' + Date.now());
+      return clean + (clean.indexOf('?') === -1 ? '?' : '&') + 'pb_post=' + key;
+    }
+    return '';
+  }
+
   function findLink(post) {
     var found = '';
     try { found = anchorLink(post, STRONG_HREF); } catch (e) {}
@@ -328,6 +396,10 @@
     try { found = attributeLink(post); } catch (e) {}
     if (found) return found;
     try { found = fiberLink(post); } catch (e) {}
+    if (found) return found;
+    try { found = timeLink(post); } catch (e) {}
+    if (found) return found;
+    try { found = climbLink(lastTap || post); } catch (e) {}
     if (found) return found;
     try { found = anchorLink(post, PHOTO_HREF); } catch (e) {}
     if (found) return found;
@@ -395,9 +467,15 @@
     var who = findPeople(post);
     var firstLine = text.split(String.fromCharCode(10))[0].trim().slice(0, 80);
     var title = (who.author ? who.author + (firstLine ? ': ' : '') : '') + firstLine;
+    var url = findLink(post);
+    var approx = false;
+    if (!url) {
+      try { url = profileFallback(post, who, text); approx = !!url; } catch (e) {}
+    }
     return {
       call: 'saveBookmark',
-      url: findLink(post),
+      approx: approx,
+      url: url,
       title: title,
       author: who.author,
       source: who.source,
@@ -483,6 +561,7 @@
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
+      tapAncestors: (function () { var o = [], e = lastTap; for (var q = 0; q < 8 && e; q++, e = e.parentElement) o.push(e.tagName + (e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '')); return o; })(),
       elements: all.length,
       anchors: anchors.length,
       hrefs: hrefs,
@@ -606,6 +685,7 @@
     if (t.closest('[data-pb-bookmark-row]')) return;
     var post = t.closest(POST_SELECTOR) || t.closest(POST_FALLBACK);
     lastPost = post;
+    lastTap = t;
     lastAt = post ? Date.now() : 0;
     if (post) requestMeta();
   }
