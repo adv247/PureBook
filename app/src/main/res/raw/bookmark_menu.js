@@ -10,6 +10,8 @@
       noLinkDebug: 'Không tìm thấy link. Đã sao chép thông tin gỡ lỗi, hãy dán gửi cho nhà phát triển',
       temp: 'Lưu tạm: chưa tìm được link bài. Đã sao chép thông tin gỡ lỗi, hãy dán gửi cho nhà phát triển',
       tempNoCopy: 'Lưu tạm: chưa tìm được link bài, bookmark này sẽ mở về trang chủ',
+      opening: 'Đang mở bài để lấy link…',
+      savedExact: 'Đã lưu vào PureBook (link bài chính xác)',
       fail: 'Không lưu được bookmark',
       sheetTitle: 'Lưu vào PureBook',
       folder: 'Thư mục',
@@ -27,6 +29,8 @@
       noLinkDebug: 'Could not find the post link. Debug info copied, paste it to the developer',
       temp: 'Saved without a post link. Debug info copied, paste it to the developer',
       tempNoCopy: 'Saved without a post link: this bookmark will open the home page',
+      opening: 'Opening the post to get its link…',
+      savedExact: 'Saved to PureBook with the exact post link',
       fail: 'Could not save the bookmark',
       sheetTitle: 'Save to PureBook',
       folder: 'Folder',
@@ -63,6 +67,7 @@
   var lastPost = null;
   var lastMenu = null;
   var lastTextLen = 0;
+  var navTrace = '';
   var lastAt = 0;
   var lastDump = 0;
 
@@ -539,6 +544,123 @@
     return page + (page.indexOf('?') === -1 ? '?' : '&') + 'pb_post=' + hashOf(text + '|' + Date.now());
   }
 
+  // ---- Opening the post to read its address --------------------------------------------------------
+  // A post on m.facebook.com carries no link anywhere in the page (measured: 0 anchors, no ids, and the
+  // page's own data holds no post at all). The one thing that knows the address is Facebook: opening the
+  // post puts it in the address bar. So the post's time is pressed, the bookmark is put aside, and the page
+  // that follows saves it with the address it landed on.
+
+  var PENDING = 'pb_pending_post';
+
+  function pendingWrite(o) {
+    try { localStorage.setItem(PENDING, JSON.stringify(o)); return true; } catch (e) { return false; }
+  }
+
+  function pendingPeek() {
+    try {
+      var raw = localStorage.getItem(PENDING);
+      if (!raw) return null;
+      var o = JSON.parse(raw);
+      return o && o.info ? o : null;
+    } catch (e) { return null; }
+  }
+
+  function pendingClear() {
+    try { localStorage.removeItem(PENDING); } catch (e) {}
+  }
+
+  // On a page that shows one post, the page's own address is that post's link.
+  function pageIsPost() {
+    var here = (location.pathname || '') + (location.search || '');
+    if (!here) here = location.href || '';
+    for (var i = 0; i < PAGE_MARKERS.length; i++) {
+      if (here.indexOf(PAGE_MARKERS[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  // The time under the author's name: pressing it opens the post. Not the name, which opens a profile.
+  function timeTarget(post) {
+    var t = null;
+    try {
+      var head = headerOf(lastTap || post);
+      t = head ? head.time : null;
+    } catch (e) {}
+    if (!t) {
+      try { t = timeNodeIn(post); } catch (e) {}
+    }
+    if (!t) return null;
+    var label = (t.textContent || '').replace(/\s*[\u00b7\u2022].*$/, '').trim();
+    if (!label || !TIME_FULL.test(label)) return null;
+    // The link around it, or the time itself: a press on it bubbles to whatever opens the post.
+    return t.closest('a[href], [role="link"]') || t;
+  }
+
+  // False when the post cannot be opened: the caller then saves what it has.
+  function openPostForLink(post, info) {
+    var target = null;
+    try { target = timeTarget(post); } catch (e) {}
+    if (!target) {
+      navTrace = 'noTimeLink';
+      return false;
+    }
+    info.note = debugNote(post);
+    info.nav = 'opening';
+    if (!pendingWrite({ info: info, at: Date.now(), from: location.href })) {
+      navTrace = 'noStore';
+      return false;
+    }
+    navTrace = 'opening';
+    toast(T.opening);
+    closeMenu();
+    setTimeout(function () {
+      // Closing the menu can redraw the post, so the target is looked up again when it was dropped.
+      var t = target;
+      if (!t || t.isConnected === false) {
+        try { t = timeTarget(post); } catch (e) {}
+      }
+      if (t) press(t);
+      // Still on this page after 5 s: nothing opened, so save the post without a link.
+      setTimeout(function () {
+        if (!pendingPeek()) return; // the page that followed took it
+        pendingClear();
+        navTrace = 'noUrl';
+        info.nav = navTrace;
+        finishSave(post, info);
+      }, 5000);
+    }, 300);
+    return true;
+  }
+
+  // Runs on the page the post opened: completes the bookmark that was put aside.
+  function resumePending() {
+    var p = pendingPeek();
+    if (!p) return;
+    if (Date.now() - (p.at || 0) > 60000) { pendingClear(); return; }
+    if (p.from === location.href) return; // the same page: openPostForLink's own timer handles it
+    pendingClear();
+    var info = p.info;
+    if (pageIsPost()) {
+      var url = cleanUrl(location.href);
+      if (url) {
+        info.url = url;
+        info.approx = false;
+        delete info.note;
+        delete info.nav;
+        commit(info, store('pb_last_folder'), []);
+        toast(T.savedExact);
+        if (p.from) setTimeout(function () { try { history.back(); } catch (e) {} }, 1500);
+        return;
+      }
+    }
+    // Something else opened: keep the bookmark anyway, then go back to where the user was.
+    info.approx = true;
+    info.nav = 'otherPage';
+    commit(info, store('pb_last_folder'), []);
+    toast(T.tempNoCopy);
+    if (p.from) setTimeout(function () { try { history.back(); } catch (e) {} }, 1500);
+  }
+
   // The page's own data about its posts (post_payload.js): on m.facebook.com a post has no link in the page
   // at all, so this is the only place its address exists. Asked by the post's text.
   function payloadLink(text) {
@@ -791,7 +913,7 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 11,
+      version: 12,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
@@ -800,6 +922,7 @@
       time: timeInfo,
       payload: payloadInfo(),
       textLen: lastTextLen,
+      nav: navTrace,
       buttons: buttonTexts(post),
       menu: lastMenu,
       elements: all.length,
@@ -900,6 +1023,10 @@
   function savePost(post, copyRow) {
     var info = null;
     try { info = collect(post); } catch (e) {}
+    if (info && info.url && !info.approx) {
+      finishSave(post, info);
+      return;
+    }
     // A "Copy link" row in the "..." menu itself gives the exact link: press it with the clipboard caught.
     if (info && info.url && info.approx && copyRow && copyRow.isConnected) {
       captureCopiedLink(copyRow, function (url) {
@@ -911,6 +1038,8 @@
       });
       return;
     }
+    // No link anywhere in this post: open the post itself, whose address is its link.
+    if (info && openPostForLink(post, info)) return;
     finishSave(post, info);
   }
 
@@ -1049,6 +1178,8 @@
     lastAt = Date.now();
     requestMeta();
   }
+
+  try { resumePending(); } catch (e) {}
 
   document.addEventListener('pointerdown', onTap, true);
 
