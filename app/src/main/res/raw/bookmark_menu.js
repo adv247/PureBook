@@ -426,7 +426,7 @@
     var n;
     var seen = 0;
     while ((n = walker.nextNode()) && seen++ < 3000) {
-      var s = (n.nodeValue || '').replace(/\s*[\u00b7\u2022].*$/, '').trim();
+      var s = cleanLabel((n.nodeValue || '').replace(/\s*[\u00b7\u2022].*$/, ''));
       if (s && s.length < 40 && TIME_FULL.test(s)) return n.parentElement;
     }
     return null;
@@ -437,8 +437,17 @@
   // name and the time in boxes of their own, so matching only whole text nodes missed the time entirely.
   var TIME_TAIL = /(?:^|[\s\u00b7\u2022])(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|secs?|mins?|hrs?|hours?|days?|weeks?|s|m|h|d|w|y)|hôm qua(?: lúc .*)?|vừa xong|yesterday(?: at .*)?|just now)$/i;
 
+  // Facebook wraps names and times in invisible direction and joining marks: the header of one post reads
+  // "\u200eNguy\u1ec5n Trung\u200c\u200e\u200c\u200e12 ph\u00fat\u200e". They make a time look like part of a name and stop any
+  // comparison, so they are removed from every label before it is read.
+  var INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]/g;
+
+  function cleanLabel(text) {
+    return String(text || '').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
+  }
+
   function timeScore(text) {
-    var txt = (text || '').replace(/\s+/g, ' ').trim();
+    var txt = cleanLabel(text);
     if (!txt || txt.length > 60) return -1;
     if (TIME_FULL.test(txt)) return 0;
     if (TIME_TAIL.test(txt)) return 1;
@@ -465,9 +474,11 @@
       }
     }
     if (!best) return null;
-    var label = (best.textContent || '').replace(/\s+/g, ' ').trim();
+    var label = cleanLabel(best.textContent);
+    // The time's own box is what a finger lands on, and a press there bubbles to whatever opens the post.
+    // Only a real link around it is preferred: nearby role=link and focusable boxes are the author's name.
     var press = best;
-    try { press = best.closest('a[href], [role="link"], [data-focusable], [role="button"]') || best; } catch (e) {}
+    try { press = best.closest('a[href]') || best; } catch (e) {}
     return { el: press, text: label.slice(0, 40) };
   }
 
@@ -641,9 +652,18 @@
 
   // False when the post cannot be opened: the caller then saves what it has.
   function openPostForLink(post, info) {
-    var target = null;
-    try { target = timeTarget(post); } catch (e) {}
-    if (!target) {
+    var targets = [];
+    try {
+      var box = timeTarget(post);
+      if (box) {
+        targets.push(box);
+        // Second try: the box that holds the time and handles the press, when the text itself is inert.
+        var around = null;
+        try { around = box.closest('[data-focusable], [role="button"], a[href]'); } catch (e) {}
+        if (around && around !== box) targets.push(around);
+      }
+    } catch (e) {}
+    if (!targets.length) {
       navTrace = 'noTimeLink';
       return false;
     }
@@ -656,22 +676,29 @@
     navTrace = 'opening';
     toast(T.opening);
     closeMenu();
-    setTimeout(function () {
-      // Closing the menu can redraw the post, so the target is looked up again when it was dropped.
-      var t = target;
-      if (!t || t.isConnected === false) {
-        try { t = timeTarget(post); } catch (e) {}
-      }
-      if (t) press(t);
-      // Still on this page after 5 s: nothing opened, so save the post without a link.
-      setTimeout(function () {
+    var attempt = 0;
+    function tryNext() {
+      if (attempt >= targets.length) {
+        // Nothing opened: save the post anyway, so the bookmark is not lost.
         if (!pendingPeek()) return; // the page that followed took it
         pendingClear();
         navTrace = 'noUrl';
         info.nav = navTrace;
         finishSave(post, info);
-      }, 5000);
-    }, 300);
+        return;
+      }
+      var t = targets[attempt++];
+      if (!t || t.isConnected === false) {
+        tryNext();
+        return;
+      }
+      press(t);
+      setTimeout(function () {
+        if (!pendingPeek()) return; // the page that followed took it
+        tryNext();
+      }, 4000);
+    }
+    setTimeout(tryNext, 300);
     return true;
   }
 
@@ -956,7 +983,7 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 13,
+      version: 14,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
@@ -999,7 +1026,7 @@
     var all = [];
     try { all = post.querySelectorAll('*'); } catch (e) { return out; }
     for (var i = 0; i < all.length && out.length < max; i++) {
-      var raw = (all[i].textContent || '').replace(/\s+/g, ' ').trim();
+      var raw = cleanLabel(all[i].textContent);
       if (!raw || raw.length > 50 || seen[raw]) continue;
       seen[raw] = 1;
       out.push(raw);
@@ -1016,7 +1043,7 @@
       var el = all[i];
       out.push({
         t: el.tagName + (el.getAttribute('role') ? '[' + el.getAttribute('role') + ']' : ''),
-        x: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40),
+        x: cleanLabel(el.textContent).slice(0, 40),
         a: el.getAttribute('data-action-id') || '',
         f: el.getAttribute('data-focusable') || ''
       });

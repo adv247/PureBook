@@ -101,3 +101,19 @@ test('a box holding the name and the time is pressed when it is the only one', (
     assert.equal(found.text, 'J2TEAM Community 22 phút');
     assert.equal(found.el, only);
 });
+
+test('invisible marks around a time are ignored', () => {
+    // The exact label Facebook put in the header of the failing post.
+    assert.equal(timeScore('\u200c\u200e12 phút\u200e'), 0);
+    assert.equal(timeScore('\u200eHôm qua lúc 9:00\u200e'), 0);
+    assert.equal(timeScore('\u200eNguyễn Trung\u200c\u200e\u200c\u200e12 phút\u200e'), -1);
+});
+
+test('the time is found next to a name carrying the same marks', () => {
+    const container = box('\u200eNguyễn Trung\u200c\u200e\u200c\u200e12 phút\u200e');
+    const name = box('\u200eNguyễn Trung\u200e', { tag: 'SPAN' });
+    const time = box('\u200c\u200e12 phút\u200e');
+    const found = targetIn([container, name, time]);
+    assert.equal(found.text, '12 phút');
+    assert.equal(found.el, time);
+});
