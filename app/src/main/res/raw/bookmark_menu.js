@@ -322,6 +322,67 @@
   }
 
 
+  // 4. React props: the "..." button sits inside the story's component tree, so walk the fibers up from it and
+  // look through their props (bounded) for the post's link or ids.
+  var URL_KEYS = { permalink_url: 1, permalinkurl: 1, wwwurl: 1, post_url: 1, posturl: 1, shareable_url: 1, share_url: 1, url: 1, uri: 1 };
+  var ID_KEYS = { post_id: 'postId', top_level_post_id: 'postId', story_fbid: 'storyFbid', owner_id: 'owner', content_owner_id_new: 'owner', group_id: 'group' };
+
+  function scanProps(root, acc) {
+    var seen = [];
+    var queue = [[root, 0]];
+    var budget = 400;
+    while (queue.length && budget-- > 0) {
+      var item = queue.shift();
+      var obj = item[0];
+      if (!obj || typeof obj !== 'object' || seen.indexOf(obj) !== -1 || obj.nodeType || obj.$$typeof) continue;
+      seen.push(obj);
+      var keys;
+      try { keys = Object.keys(obj); } catch (e) { continue; }
+      for (var i = 0; i < keys.length && i < 60; i++) {
+        var key = keys[i];
+        var val;
+        try { val = obj[key]; } catch (e) { continue; }
+        var low = key.toLowerCase();
+        if (typeof val === 'string') {
+          if (val.length > 2000) continue;
+          if (URL_KEYS[low] && /^https?:\/\//.test(val) && val.indexOf('facebook.com') !== -1 && STRONG_HREF.test(val)) return cleanUrl(val);
+          var u = val.indexOf('facebook.com') !== -1 ? urlFromText(val) : '';
+          if (u) return u;
+          if (ID_KEYS[low] && /^(?:pfbid)?[0-9A-Za-z]{5,}$/.test(val) && !acc[ID_KEYS[low]]) acc[ID_KEYS[low]] = val;
+        } else if (typeof val === 'number' && ID_KEYS[low] && !acc[ID_KEYS[low]]) {
+          acc[ID_KEYS[low]] = String(val);
+        } else if (val && typeof val === 'object' && item[1] < 4) {
+          queue.push([val, item[1] + 1]);
+        }
+      }
+    }
+    return '';
+  }
+
+  function deepFiberLink(start) {
+    var acc = {};
+    var el = start;
+    for (var up = 0; up < 8 && el; up++, el = el.parentElement) {
+      var key = null;
+      var names = Object.keys(el);
+      for (var n = 0; n < names.length; n++) {
+        if (names[n].indexOf('__reactFiber') === 0 || names[n].indexOf('__reactInternalInstance') === 0) { key = names[n]; break; }
+      }
+      if (!key) continue;
+      var fiber = el[key];
+      for (var d = 0; d < 80 && fiber; d++, fiber = fiber['return']) {
+        var props = fiber.memoizedProps || fiber.pendingProps;
+        if (!props || typeof props !== 'object') continue;
+        var found = scanProps(props, acc);
+        if (found) return found;
+        var fromIds = urlFromIds(acc);
+        if (fromIds && (acc.storyFbid || (acc.postId && (acc.owner || acc.group)))) return fromIds;
+      }
+      break;
+    }
+    return urlFromIds(acc);
+  }
+
   var TIME_TEXT = /^(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|s|m|h|d|w|y|min|mins|hr|hrs|sec|secs|hour|hours|day|days|week|weeks)\b|hôm qua|vừa xong|yesterday|just now|now)/i;
   var lastTap = null;
 
@@ -386,7 +447,10 @@
       var key = hashOf(text + '|' + who.author + '|' + Date.now());
       return clean + (clean.indexOf('?') === -1 ? '?' : '&') + 'pb_post=' + key;
     }
-    return '';
+    // No author link either: the page you are on, made unique for this post.
+    var page = cleanUrl(location.href);
+    if (!page) return '';
+    return page + (page.indexOf('?') === -1 ? '?' : '&') + 'pb_post=' + hashOf(text + '|' + Date.now());
   }
 
   function findLink(post) {
@@ -400,6 +464,10 @@
     try { found = timeLink(post); } catch (e) {}
     if (found) return found;
     try { found = climbLink(lastTap || post); } catch (e) {}
+    if (found) return found;
+    try { found = deepFiberLink(lastTap || post); } catch (e) {}
+    if (found) return found;
+    try { found = deepFiberLink(post); } catch (e) {}
     if (found) return found;
     try { found = anchorLink(post, PHOTO_HREF); } catch (e) {}
     if (found) return found;
@@ -562,6 +630,7 @@
       root: post.tagName,
       rootAttrs: rootAttrs,
       tapAncestors: (function () { var o = [], e = lastTap; for (var q = 0; q < 8 && e; q++, e = e.parentElement) o.push(e.tagName + (e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '')); return o; })(),
+      fiber: (function () { try { var e = lastTap || post, out = []; for (var q = 0; q < 6 && e; q++, e = e.parentElement) { var k = Object.keys(e).filter(function (x) { return x.indexOf('__react') === 0; }); if (k.length) { var f = e[k[0]], p = f && (f.memoizedProps || f.pendingProps); out.push(q + ':' + (p ? Object.keys(p).slice(0, 12).join(',') : '-')); } } return out; } catch (x) { return String(x); } })(),
       elements: all.length,
       anchors: anchors.length,
       hrefs: hrefs,
