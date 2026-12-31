@@ -68,6 +68,7 @@
   var lastMenu = null;
   var lastTextLen = 0;
   var navTrace = '';
+  var navLabel = '';
   var lastAt = 0;
   var lastDump = 0;
 
@@ -431,6 +432,45 @@
     return null;
   }
 
+  // A time box: the smallest box whose own text is a time, or one that ends with a time because the author's
+  // name sits in the same box ("J2TEAM Community 22 phút"). Measured on m.facebook.com: the header keeps the
+  // name and the time in boxes of their own, so matching only whole text nodes missed the time entirely.
+  var TIME_TAIL = /(?:^|[\s\u00b7\u2022])(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|secs?|mins?|hrs?|hours?|days?|weeks?|s|m|h|d|w|y)|hôm qua(?: lúc .*)?|vừa xong|yesterday(?: at .*)?|just now)$/i;
+
+  function timeScore(text) {
+    var txt = (text || '').replace(/\s+/g, ' ').trim();
+    if (!txt || txt.length > 60) return -1;
+    if (TIME_FULL.test(txt)) return 0;
+    if (TIME_TAIL.test(txt)) return 1;
+    return -1;
+  }
+
+  // The box that is most likely the post's time, and the thing to press to open the post from it.
+  function timeTargetIn(root) {
+    var all = null;
+    try { all = root.querySelectorAll('*'); } catch (e) { return null; }
+    if (!all) return null;
+    var best = null;
+    var bestScore = 9;
+    var bestLen = 1e6;
+    for (var i = 0; i < all.length && i < 800; i++) {
+      var txt = (all[i].textContent || '').replace(/\s+/g, ' ').trim();
+      var score = timeScore(txt);
+      if (score < 0) continue;
+      // A box holding only the time wins over one holding the name and the time; on a tie the deeper box.
+      if (score < bestScore || (score === bestScore && txt.length <= bestLen)) {
+        best = all[i];
+        bestScore = score;
+        bestLen = txt.length;
+      }
+    }
+    if (!best) return null;
+    var label = (best.textContent || '').replace(/\s+/g, ' ').trim();
+    var press = best;
+    try { press = best.closest('a[href], [role="link"], [data-focusable], [role="button"]') || best; } catch (e) {}
+    return { el: press, text: label.slice(0, 40) };
+  }
+
   function linkFromTimeElement(t) {
     var a = t.closest('a[href]');
     if (a) {
@@ -581,19 +621,22 @@
 
   // The time under the author's name: pressing it opens the post. Not the name, which opens a profile.
   function timeTarget(post) {
-    var t = null;
-    try {
-      var head = headerOf(lastTap || post);
-      t = head ? head.time : null;
-    } catch (e) {}
-    if (!t) {
-      try { t = timeNodeIn(post); } catch (e) {}
+    navLabel = '';
+    var found = null;
+    var node = post;
+    for (var up = 0; up < 6 && node; up++, node = node.parentElement) {
+      // Never climb into a container that holds another post: its time would be pressed instead.
+      try {
+        if (up > 0 && node.querySelectorAll(POST_SELECTOR).length > 1) break;
+      } catch (e) {
+        break;
+      }
+      try { found = timeTargetIn(node); } catch (e) { found = null; }
+      if (found) break;
     }
-    if (!t) return null;
-    var label = (t.textContent || '').replace(/\s*[\u00b7\u2022].*$/, '').trim();
-    if (!label || !TIME_FULL.test(label)) return null;
-    // The link around it, or the time itself: a press on it bubbles to whatever opens the post.
-    return t.closest('a[href], [role="link"]') || t;
+    if (!found) return null;
+    navLabel = found.text;
+    return found.el;
   }
 
   // False when the post cannot be opened: the caller then saves what it has.
@@ -913,7 +956,7 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 12,
+      version: 13,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
@@ -923,6 +966,9 @@
       payload: payloadInfo(),
       textLen: lastTextLen,
       nav: navTrace,
+      navTarget: navLabel,
+      linkBoxes: linkBoxes(post, 12),
+      shortTexts: shortTexts(post, 30),
       buttons: buttonTexts(post),
       menu: lastMenu,
       elements: all.length,
@@ -944,6 +990,38 @@
     } catch (e) {
       return null;
     }
+  }
+
+  // What the post's header actually shows: the short texts in it, where the time would be.
+  function shortTexts(post, max) {
+    var out = [];
+    var seen = {};
+    var all = [];
+    try { all = post.querySelectorAll('*'); } catch (e) { return out; }
+    for (var i = 0; i < all.length && out.length < max; i++) {
+      var raw = (all[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!raw || raw.length > 50 || seen[raw]) continue;
+      seen[raw] = 1;
+      out.push(raw);
+    }
+    return out;
+  }
+
+  // The boxes in the post that can be pressed to open it.
+  function linkBoxes(post, max) {
+    var out = [];
+    var all = [];
+    try { all = post.querySelectorAll('a, [role="link"], [data-focusable], [role="button"]'); } catch (e) { return out; }
+    for (var i = 0; i < all.length && out.length < max; i++) {
+      var el = all[i];
+      out.push({
+        t: el.tagName + (el.getAttribute('role') ? '[' + el.getAttribute('role') + ']' : ''),
+        x: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40),
+        a: el.getAttribute('data-action-id') || '',
+        f: el.getAttribute('data-focusable') || ''
+      });
+    }
+    return out;
   }
 
   // The debug info as one compact line for the bookmark's note: small enough for the app (20000 characters per save).
@@ -1177,6 +1255,12 @@
     lastTap = t;
     lastAt = Date.now();
     requestMeta();
+  }
+
+  // A seam for the tests: the scoring of a box's text as the post's time, without a browser.
+  if (window.__pbTestHooks && typeof window.__pbTestHooks === 'object') {
+    window.__pbTestHooks.timeScore = timeScore;
+    window.__pbTestHooks.timeTargetIn = timeTargetIn;
   }
 
   try { resumePending(); } catch (e) {}
