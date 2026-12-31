@@ -762,7 +762,7 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 7,
+      version: 8,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
@@ -778,6 +778,22 @@
       skeleton: skeleton(post, 7, 3500),
       headerSkeleton: (function () { try { var hd = headerOf(lastTap || post); return hd ? skeleton(hd.box, 6, 2000) : ''; } catch (x) { return ''; } })()
     }, null, 1);
+  }
+
+  // The debug info as one compact line for the bookmark's note: small enough for the app (20000 characters per save).
+  function debugNote(post) {
+    try {
+      var o = JSON.parse(debugInfo(post));
+      var s = JSON.stringify(o);
+      if (s.length > 9000) {
+        o.skeleton = String(o.skeleton || '').slice(0, 2500);
+        o.headerSkeleton = String(o.headerSkeleton || '').slice(0, 1500);
+        s = JSON.stringify(o);
+      }
+      return '[PB-DEBUG] ' + s.slice(0, 9500);
+    } catch (e) {
+      return '[PB-DEBUG] ' + String(e);
+    }
   }
 
   function closeMenu() {
@@ -852,7 +868,9 @@
       return;
     }
     if (info.approx) {
-      // Saved with a made-up link that only opens the home page: say so and keep what is needed to fix it.
+      // Saved with a made-up link that only opens the home page: keep what is needed to fix it in the bookmark's
+      // note too (it comes out with the export), and still copy it.
+      info.note = debugNote(post);
       var copiedTemp = false;
       try { copiedTemp = copyText(debugInfo(post)); } catch (e) {}
       toast(copiedTemp ? T.temp : T.tempNoCopy);
