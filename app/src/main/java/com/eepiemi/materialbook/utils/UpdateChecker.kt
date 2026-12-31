@@ -2,6 +2,7 @@ package com.eepiemi.materialbook.utils
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
@@ -160,6 +161,26 @@ internal fun isNewer(remote: String, local: String): Boolean {
     return false
 }
 
+/**
+ * The install intent for the downloaded APK, aimed at the phone's own package installer. Left open, any app
+ * that answers APK views can take it, and on phones with a "dual app" or "second space" manager that means
+ * the update is installed a second time inside that space. When no platform installer answers, the plain
+ * intent is used, so a phone without one still updates the way it did before.
+ */
+private fun installIntent(context: Context, uri: Uri): Intent {
+    val base = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, "application/vnd.android.package-archive")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    val installer = context.packageManager.queryIntentActivities(base, 0)
+        .map { it.activityInfo.packageName }
+        .firstOrNull {
+            it == "com.android.packageinstaller" ||
+                it == "com.google.android.packageinstaller" ||
+                it.endsWith(".packageinstaller")
+        }
+    return if (installer != null) Intent(base).setPackage(installer) else base
+}
+
 /** Downloads the APK and hands it to the system installer. False if the download failed. */
 private suspend fun downloadAndInstall(context: Context, release: Release): Boolean = runCatching {
     val file = File(context.cacheDir, "updates/update.apk").apply { parentFile?.mkdirs() }
@@ -169,11 +190,7 @@ private suspend fun downloadAndInstall(context: Context, release: Release): Bool
         }
     }
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    context.startActivity(
-        Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    )
+    context.startActivity(installIntent(context, uri))
 }.isSuccess
 
 @Composable

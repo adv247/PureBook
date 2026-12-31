@@ -686,11 +686,32 @@
     navTrace = 'opening';
     toast(T.opening);
     closeMenu();
+    var from = location.href;
+    var settled = false;
     var attempt = 0;
+    // Facebook can change the address without loading a page, and then no new page runs to finish the
+    // bookmark. Watching the address here catches that, as well as a press that goes to a profile.
+    var watch = setInterval(function () {
+      if (settled) return;
+      var p = pendingPeek();
+      if (!p) {
+        // A page load took it: the script on that page finishes the bookmark.
+        settled = true;
+        clearInterval(watch);
+        return;
+      }
+      if (location.href === from) return;
+      settled = true;
+      clearInterval(watch);
+      try { settlePending(p, from); } catch (e) {}
+    }, 500);
     function tryNext() {
+      if (settled) return;
       if (attempt >= targets.length) {
         // Nothing opened: save the post anyway, so the bookmark is not lost.
-        if (!pendingPeek()) return; // the page that followed took it
+        settled = true;
+        clearInterval(watch);
+        if (!pendingPeek()) return; // a page took it
         pendingClear();
         navTrace = 'noUrl';
         info.nav = navTrace;
@@ -704,7 +725,8 @@
       }
       press(t);
       setTimeout(function () {
-        if (!pendingPeek()) return; // the page that followed took it
+        if (settled) return;
+        if (!pendingPeek()) return; // a page took it
         tryNext();
       }, 4000);
     }
@@ -712,12 +734,8 @@
     return true;
   }
 
-  // Runs on the page the post opened: completes the bookmark that was put aside.
-  function resumePending() {
-    var p = pendingPeek();
-    if (!p) return;
-    if (Date.now() - (p.at || 0) > 60000) { pendingClear(); return; }
-    if (p.from === location.href) return; // the same page: openPostForLink's own timer handles it
+  // Completes the bookmark that was put aside, with the page now on screen.
+  function settlePending(p, from) {
     pendingClear();
     var info = p.info;
     if (pageIsPost()) {
@@ -729,7 +747,7 @@
         delete info.nav;
         commit(info, store('pb_last_folder'), []);
         toast(T.savedExact);
-        if (p.from) setTimeout(function () { try { history.back(); } catch (e) {} }, 1500);
+        if (from) setTimeout(function () { try { history.back(); } catch (e) {} }, 1500);
         return;
       }
     }
@@ -738,7 +756,16 @@
     info.nav = 'otherPage';
     commit(info, store('pb_last_folder'), []);
     toast(T.tempNoCopy);
-    if (p.from) setTimeout(function () { try { history.back(); } catch (e) {} }, 1500);
+    if (from) setTimeout(function () { try { history.back(); } catch (e) {} }, 1500);
+  }
+
+  // Runs on the page the post opened: completes the bookmark that was put aside.
+  function resumePending() {
+    var p = pendingPeek();
+    if (!p) return;
+    if (Date.now() - (p.at || 0) > 60000) { pendingClear(); return; }
+    if (p.from === location.href) return; // the same page: openPostForLink is still watching it
+    settlePending(p, p.from);
   }
 
   // The page's own data about its posts (post_payload.js): on m.facebook.com a post has no link in the page
@@ -993,7 +1020,7 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 15,
+      version: 16,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
