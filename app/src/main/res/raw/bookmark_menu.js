@@ -383,6 +383,63 @@
     return urlFromIds(acc);
   }
 
+  // The post's own time link ("22 phút", "20 giờ", "Hôm qua lúc 9:00"): the most exact address of the post, in any group, page or profile.
+  var TIME_FULL = /^(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|s|m|h|d|w|y|secs?|mins?|hrs?|hours?|days?|weeks?)|hôm qua(?: lúc .*)?|vừa xong|yesterday(?: at .*)?|just now|\d{1,2} tháng \d{1,2}(?:, \d{4})?(?: lúc .*)?)$/i;
+
+  function timeNodeIn(root) {
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var n;
+    var seen = 0;
+    while ((n = walker.nextNode()) && seen++ < 3000) {
+      var s = (n.nodeValue || '').replace(/\s*[\u00b7\u2022].*$/, '').trim();
+      if (s && s.length < 40 && TIME_FULL.test(s)) return n.parentElement;
+    }
+    return null;
+  }
+
+  function linkFromTimeElement(t) {
+    var a = t.closest('a[href]');
+    if (a) {
+      var href = a.getAttribute('href');
+      if (href && href.charAt(0) !== '#') {
+        var clean = cleanUrl(href);
+        if (clean) return clean;
+      }
+    }
+    var viaProps = '';
+    try { viaProps = deepFiberLink(t); } catch (e) {}
+    if (viaProps) return viaProps;
+    var acc = {};
+    var el = t;
+    for (var i = 0; i < 5 && el; i++, el = el.parentElement) {
+      var attrs = el.attributes;
+      for (var k = 0; attrs && k < attrs.length; k++) {
+        var v = attrs[k].value;
+        if (SKIP_ATTRS[attrs[k].name.toLowerCase()] || !v || v.length < 8 || v.length > 6000) continue;
+        var u = urlFromText(v);
+        if (u) return u;
+        grabIds(v, acc);
+      }
+    }
+    return urlFromIds(acc);
+  }
+
+  // The nearest ancestor of the tapped "..." button that holds a time: that is the post's header.
+  function headerOf(start) {
+    var el = start;
+    for (var up = 0; up < 16 && el && el !== document.body; up++, el = el.parentElement) {
+      if (el.querySelectorAll(POST_SELECTOR).length > 1) break;
+      var t = timeNodeIn(el);
+      if (t) return { box: el, time: t };
+    }
+    return null;
+  }
+
+  function timeElementLink(start) {
+    var h = headerOf(start);
+    return h ? linkFromTimeElement(h.time) : '';
+  }
+
   var TIME_TEXT = /^(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|s|m|h|d|w|y|min|mins|hr|hrs|sec|secs|hour|hours|day|days|week|weeks)\b|hôm qua|vừa xong|yesterday|just now|now)/i;
   var lastTap = null;
 
@@ -455,6 +512,8 @@
 
   function findLink(post) {
     var found = '';
+    try { found = timeElementLink(lastTap || post); } catch (e) {}
+    if (found) return found;
     try { found = anchorLink(post, STRONG_HREF); } catch (e) {}
     if (found) return found;
     try { found = attributeLink(post); } catch (e) {}
@@ -753,10 +812,16 @@
     if (!t || !t.closest) return;
     if (t.closest('[data-pb-bookmark-row]')) return;
     var post = t.closest(POST_SELECTOR) || t.closest(POST_FALLBACK);
+    if (!post) {
+      // Post detail pages have no article node: use the header around the button (or the page) instead.
+      var head = null;
+      try { head = headerOf(t); } catch (err) {}
+      post = head ? head.box : (t.closest('[role="main"]') || document.body);
+    }
     lastPost = post;
     lastTap = t;
-    lastAt = post ? Date.now() : 0;
-    if (post) requestMeta();
+    lastAt = Date.now();
+    requestMeta();
   }
 
   document.addEventListener('pointerdown', onTap, true);
