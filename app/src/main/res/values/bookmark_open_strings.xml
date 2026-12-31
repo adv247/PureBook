@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bookmark_home_only">This bookmark was saved without the post link, so it cannot open the post. Save the post again from Facebook.</string>
+</resources>

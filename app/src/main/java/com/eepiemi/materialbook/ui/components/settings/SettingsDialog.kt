@@ -46,6 +46,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowInsetsControllerCompat
 import android.view.WindowManager
+import android.widget.Toast
 import com.eepiemi.materialbook.R
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -166,9 +167,15 @@ fun SettingsDialog(
                 pageUrl = pageUrl,
                 onDismiss = { showBookmarks = false },
                 onOpen = { url ->
-                    showBookmarks = false
-                    onDismiss()
-                    openBookmark(context, url)
+                    if (isHomeOnlyBookmark(url)) {
+                        // Saved without the post's link: opening it only reloads the whole feed
+                        // (a flash, then a long freeze), so say so and stay on the list.
+                        Toast.makeText(context, R.string.bookmark_home_only, Toast.LENGTH_LONG).show()
+                    } else {
+                        showBookmarks = false
+                        onDismiss()
+                        openBookmark(context, url)
+                    }
                 }
             )
         }
