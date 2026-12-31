@@ -78,6 +78,12 @@ fun dispatchPageMessage(data: String, bridges: PageBridges): Boolean {
             // Decoding and writing an image doesn't belong on the UI thread.
             Thread { clipboard.copyImageToClipboard(image, type) }.start()
         }
+        "saveBookmark" -> {
+            // The "Save to PureBook" row of a post menu: only a Facebook web page can be saved.
+            val clipboard = bridges.clipboard ?: return false
+            if (appLinkUrl(msg.optString("url")) == null) return false
+            clipboard.saveBookmark(data)
+        }
         "bgAudio" -> bridges.bgAudio?.set(msg.optBoolean("on")) ?: return false
         "shareLink" -> {
             val share = bridges.share ?: return false

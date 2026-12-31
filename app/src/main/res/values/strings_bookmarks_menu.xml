@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bookmarks_saved_to" translatable="false">Saved to PureBook bookmarks</string>
+    <string name="bookmarks_updated" translatable="false">Bookmark updated</string>
+</resources>

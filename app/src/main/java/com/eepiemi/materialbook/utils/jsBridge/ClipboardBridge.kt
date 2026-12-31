@@ -11,6 +11,9 @@ import android.webkit.JavascriptInterface
 import com.eepiemi.materialbook.utils.showToast
 import androidx.core.content.FileProvider
 import com.eepiemi.materialbook.R
+import com.eepiemi.materialbook.bookmarks.BookmarkOps
+import com.eepiemi.materialbook.bookmarks.BookmarkStore
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
@@ -22,6 +25,31 @@ class ClipboardBridge(private val context: Context) {
             val clip = ClipData.newPlainText("text", text)
             clipboardManager.setPrimaryClip(clip)
             context.showToast(context.getString(R.string.text_copied_to_clipboard))
+        }
+    }
+
+    /**
+     * The page's "Save to PureBook" menu row. [json] is {url, title, author, source, text, postedAt}; only an
+     * https Facebook link is kept, and a post that is already saved is updated instead of added twice.
+     */
+    @JavascriptInterface
+    fun saveBookmark(json: String) {
+        runCatching {
+            if (json.length > MAX_BOOKMARK_JSON) return
+            val o = JSONObject(json)
+            val url = o.optString("url").trim()
+            if (!url.startsWith("https://") || !BookmarkOps.isFacebookUrl(url)) return
+            val before = BookmarkStore.load(context)
+            val after = BookmarkOps.add(
+                before, url, o.optString("title"), "", System.currentTimeMillis(),
+                author = o.optString("author"),
+                source = o.optString("source"),
+                text = o.optString("text"),
+                postedAt = o.optLong("postedAt"),
+            )
+            BookmarkStore.save(context, after)
+            val message = if (after.size > before.size) R.string.bookmarks_saved_to else R.string.bookmarks_updated
+            context.showToast(context.getString(message))
         }
     }
 
@@ -76,5 +104,9 @@ class ClipboardBridge(private val context: Context) {
         }.onFailure {
             context.showToast(context.getString(R.string.failed_to_copy_image))
         }
+    }
+
+    private companion object {
+        const val MAX_BOOKMARK_JSON = 20_000
     }
 }

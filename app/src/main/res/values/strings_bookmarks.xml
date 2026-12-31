@@ -2,19 +2,48 @@
 <!-- English only for now; translatable="false" keeps Android Lint from asking for the 15 other languages. -->
 <resources>
     <string name="bookmarks_title" translatable="false">Bookmarks</string>
-    <string name="bookmarks_summary" translatable="false">Saved pages, pins and folders</string>
+    <string name="bookmarks_summary" translatable="false">Saved pages, tags, folders and dates</string>
     <string name="bookmarks_save_page" translatable="false">Save this page</string>
     <string name="bookmarks_all" translatable="false">All</string>
     <string name="bookmarks_empty" translatable="false">No bookmarks yet. Open a page, then go to Settings, Bookmarks and tap Save this page.</string>
+    <string name="bookmarks_no_results" translatable="false">No bookmark matches these filters.</string>
     <string name="bookmarks_edit_title" translatable="false">Bookmark</string>
     <string name="bookmarks_field_title" translatable="false">Title</string>
     <string name="bookmarks_field_folder" translatable="false">Folder (optional)</string>
+    <string name="bookmarks_field_tags" translatable="false">Tags, separated by commas</string>
+    <string name="bookmarks_field_note" translatable="false">Note</string>
     <string name="bookmarks_save" translatable="false">Save</string>
     <string name="bookmarks_cancel" translatable="false">Cancel</string>
+    <string name="bookmarks_ok" translatable="false">OK</string>
     <string name="bookmarks_delete_title" translatable="false">Delete this bookmark?</string>
     <string name="bookmarks_delete" translatable="false">Delete</string>
     <string name="bookmarks_pin" translatable="false">Pin</string>
     <string name="bookmarks_unpin" translatable="false">Unpin</string>
     <string name="bookmarks_edit" translatable="false">Edit</string>
+    <string name="bookmarks_copy_link" translatable="false">Copy link</string>
+    <string name="bookmarks_link_copied" translatable="false">Link copied</string>
     <string name="bookmarks_saved_toast" translatable="false">Bookmark saved</string>
+    <string name="bookmarks_search_hint" translatable="false">Search saved posts</string>
+    <string name="bookmarks_clear_search" translatable="false">Clear search</string>
+    <string name="bookmarks_filters" translatable="false">Filters</string>
+    <string name="bookmarks_clear_filters" translatable="false">Clear filters</string>
+    <string name="bookmarks_results" translatable="false">%1$d results</string>
+    <string name="bookmarks_match_all" translatable="false">Match all tags</string>
+    <string name="bookmarks_match_any" translatable="false">Match any tag</string>
+    <string name="bookmarks_date_saved" translatable="false">By saved date</string>
+    <string name="bookmarks_date_posted" translatable="false">By post date</string>
+    <string name="bookmarks_today" translatable="false">Today</string>
+    <string name="bookmarks_yesterday" translatable="false">Yesterday</string>
+    <string name="bookmarks_7days" translatable="false">7 days</string>
+    <string name="bookmarks_30days" translatable="false">30 days</string>
+    <string name="bookmarks_this_month" translatable="false">This month</string>
+    <string name="bookmarks_custom_range" translatable="false">Pick dates</string>
+    <string name="bookmarks_pinned_only" translatable="false">Pinned only</string>
+    <string name="bookmarks_group_none" translatable="false">No grouping</string>
+    <string name="bookmarks_group_folder" translatable="false">By folder</string>
+    <string name="bookmarks_group_tag" translatable="false">By tag</string>
+    <string name="bookmarks_group_day" translatable="false">By day</string>
+    <string name="bookmarks_unfiled" translatable="false">No folder</string>
+    <string name="bookmarks_untagged" translatable="false">No tags</string>
+    <string name="bookmarks_unknown_date" translatable="false">Unknown date</string>
 </resources>
