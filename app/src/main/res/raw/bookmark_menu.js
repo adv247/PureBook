@@ -4,25 +4,38 @@
 
   var vi = /^vi/i.test(document.documentElement.lang || navigator.language || '');
   var T = vi
-    ? { label: 'Lưu vào PureBook', noLink: 'Không tìm thấy link của bài viết', fail: 'Không lưu được bookmark' }
-    : { label: 'Save to PureBook', noLink: 'Could not find the post link', fail: 'Could not save the bookmark' };
+    ? {
+      label: 'Lưu vào PureBook',
+      noLink: 'Không tìm thấy link của bài viết',
+      noLinkDebug: 'Không tìm thấy link. Đã sao chép thông tin gỡ lỗi, hãy dán gửi cho nhà phát triển',
+      fail: 'Không lưu được bookmark'
+    }
+    : {
+      label: 'Save to PureBook',
+      noLink: 'Could not find the post link',
+      noLinkDebug: 'Could not find the post link. Debug info copied, paste it to the developer',
+      fail: 'Could not save the bookmark'
+    };
 
   var POST_SELECTOR = 'div[role="article"]';
   var POST_FALLBACK = 'div[data-tracking-duration-id]';
   var TEXT_SELECTORS = ['[data-ad-preview="message"]', '.userContent', '.story_body_container', '.native-text'];
-  var LINK_SELECTORS = [
-    'a[href*="/posts/"]', 'a[href*="permalink"]', 'a[href*="story_fbid"]',
-    'a[href*="/videos/"]', 'a[href*="/reel/"]', 'a[href*="/watch/"]', 'a[href*="/photo"]'
-  ];
-  var PAGE_MARKERS = ['/posts/', 'permalink', 'story_fbid', '/videos/', '/reel/', '/watch'];
+  var PAGE_MARKERS = ['/posts/', 'permalink', 'story_fbid', '/videos/', '/reel/', '/watch', '/share/'];
   var KEEP_PARAMS = ['story_fbid', 'id', 'fbid', 'v', 'set', 'multi_permalinks'];
   var SAVE_LABELS = [
     'save post', 'unsave post', 'lưu bài viết', 'bỏ lưu bài viết',
     'save video', 'unsave video', 'lưu video', 'bỏ lưu video',
+    'save reel', 'unsave reel', 'lưu thước phim', 'bỏ lưu thước phim',
     'save link', 'unsave link', 'lưu liên kết', 'bỏ lưu liên kết'
   ];
   var REPORT_LABELS = ['report post', 'báo cáo bài viết'];
   var WAIT_MS = 10000;
+
+  // A link that points at one post (not a profile or a group page).
+  var STRONG_HREF = /\/(?:posts|permalink|videos|reels?|watch|share\/[pvr])(?:\/|\?|$)|story_fbid|story\.php|permalink\.php|pfbid/;
+  var PHOTO_HREF = /\/photos?(?:\/|\.php|\?)|[?&]fbid=/;
+  var FULL_URL = /https?:\/\/(?:m|www|web|mbasic|touch)\.facebook\.com\/[^\s"'<>\\]+/g;
+  var SKIP_ATTRS = { 'class': 1, style: 1, d: 1, viewbox: 1, src: 1, srcset: 1, alt: 1, role: 1, dir: 1, lang: 1, width: 1, height: 1, fill: 1 };
 
   var lastPost = null;
   var lastAt = 0;
@@ -51,15 +64,116 @@
     }
   }
 
-  function findLink(post) {
-    for (var i = 0; i < LINK_SELECTORS.length; i++) {
-      var nodes = post.querySelectorAll(LINK_SELECTORS[i]);
-      for (var j = 0; j < nodes.length; j++) {
-        if (nested(nodes[j], post)) continue;
-        var href = nodes[j].getAttribute('href');
-        if (href && href.charAt(0) !== '#') return cleanUrl(href);
+  function normText(raw) {
+    return String(raw).replace(/\\\//g, '/').replace(/\\u0026/g, '&').replace(/\\u0025/g, '%').replace(/&amp;/g, '&');
+  }
+
+  // 1. Links in the post that point at the post itself.
+  function anchorLink(post, pattern) {
+    var nodes = post.querySelectorAll('a[href]');
+    for (var i = 0; i < nodes.length; i++) {
+      if (nested(nodes[i], post)) continue;
+      var href = nodes[i].getAttribute('href');
+      if (href && href.charAt(0) !== '#' && pattern.test(href)) {
+        var clean = cleanUrl(href);
+        if (clean) return clean;
       }
     }
+    return '';
+  }
+
+  // 2. Facebook's mobile site keeps ids and sometimes whole links in data-* attributes of the post.
+  function urlFromText(raw) {
+    var found = normText(raw).match(FULL_URL);
+    if (!found) return '';
+    for (var i = 0; i < found.length; i++) {
+      if (STRONG_HREF.test(found[i])) {
+        var clean = cleanUrl(found[i]);
+        if (clean) return clean;
+      }
+    }
+    return '';
+  }
+
+  function grabIds(raw, acc) {
+    var s = normText(raw);
+    var m;
+    if (!acc.postId && (m = s.match(/top_level_post_id["'=:\s\\]+(\d{8,})/))) acc.postId = m[1];
+    if (!acc.postId && (m = s.match(/mf_story_key["'=:\s\\]+(\d{8,})/))) acc.postId = m[1];
+    if (!acc.postId && (m = s.match(/["']post_id["']\s*:\s*["']?(\d{8,})/))) acc.postId = m[1];
+    if (!acc.storyFbid && (m = s.match(/story_fbid[=:"'\s\\]+((?:pfbid)?[0-9A-Za-z]{8,})/))) acc.storyFbid = m[1];
+    if (!acc.owner && (m = s.match(/content_owner_id_new["'=:\s\\]+(\d{5,})/))) acc.owner = m[1];
+    if (!acc.group && (m = s.match(/group_id["'=:\s\\]+(\d{5,})/))) acc.group = m[1];
+  }
+
+  function urlFromIds(a) {
+    if (a.storyFbid && a.owner) return 'https://www.facebook.com/permalink.php?story_fbid=' + a.storyFbid + '&id=' + a.owner;
+    if (a.postId && a.group) return 'https://www.facebook.com/groups/' + a.group + '/permalink/' + a.postId + '/';
+    if (a.postId && a.owner) return 'https://www.facebook.com/' + a.owner + '/posts/' + a.postId;
+    if (a.postId) return 'https://www.facebook.com/' + a.postId;
+    return '';
+  }
+
+  function attributeLink(post) {
+    var acc = {};
+    var els = [post];
+    var all = post.querySelectorAll('*');
+    for (var i = 0; i < all.length && i < 800; i++) els.push(all[i]);
+    var parent = post.parentElement;
+    if (parent && parent.children.length <= 3) els.push(parent);
+    for (var j = 0; j < els.length; j++) {
+      var el = els[j];
+      if (el !== post && el !== parent && nested(el, post)) continue;
+      var attrs = el.attributes;
+      for (var k = 0; k < attrs.length; k++) {
+        if (SKIP_ATTRS[attrs[k].name.toLowerCase()]) continue;
+        var v = attrs[k].value;
+        if (!v || v.length < 8 || v.length > 6000) continue;
+        var u = urlFromText(v);
+        if (u) return u;
+        grabIds(v, acc);
+      }
+    }
+    return urlFromIds(acc);
+  }
+
+  // 3. React keeps the story on the post's element (same idea as the Bookmark Pro userscript).
+  function fiberLink(post) {
+    var el = post;
+    for (var up = 0; up < 3 && el; up++, el = el.parentElement) {
+      var key = null;
+      var names = Object.keys(el);
+      for (var n = 0; n < names.length; n++) {
+        if (names[n].indexOf('__reactFiber') === 0 || names[n].indexOf('__reactInternalInstance') === 0) {
+          key = names[n];
+          break;
+        }
+      }
+      if (!key) continue;
+      var fiber = el[key];
+      for (var d = 0; d < 25 && fiber; d++) {
+        var props = fiber.memoizedProps || fiber.pendingProps;
+        var story = props && (props.story || props.node || props.feedUnit);
+        if (story && typeof story === 'object') {
+          var url = story.wwwURL || story.url || story.permalink_url || story.permalinkUrl;
+          if (typeof url === 'string' && url.indexOf('facebook.com') !== -1) return cleanUrl(url);
+        }
+        fiber = fiber['return'];
+      }
+    }
+    return '';
+  }
+
+  function findLink(post) {
+    var found = '';
+    try { found = anchorLink(post, STRONG_HREF); } catch (e) {}
+    if (found) return found;
+    try { found = attributeLink(post); } catch (e) {}
+    if (found) return found;
+    try { found = fiberLink(post); } catch (e) {}
+    if (found) return found;
+    try { found = anchorLink(post, PHOTO_HREF); } catch (e) {}
+    if (found) return found;
     // Already on the post's own page: its address is the link.
     var here = location.pathname + location.search;
     var onPostPage = PAGE_MARKERS.some(function (p) { return here.indexOf(p) !== -1; });
@@ -160,7 +274,64 @@
     toastEl.textContent = message;
     toastEl.style.display = 'block';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastEl.style.display = 'none'; }, 2500);
+    toastTimer = setTimeout(function () { toastEl.style.display = 'none'; }, 3500);
+  }
+
+  function legacyCopy(text) {
+    var ok = false;
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) {}
+    return ok;
+  }
+
+  function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text)['catch'](function () { legacyCopy(text); });
+        return true;
+      }
+    } catch (e) {}
+    return legacyCopy(text);
+  }
+
+  // What the post looks like to the script, without its text, for fixing the link search.
+  function debugInfo(post) {
+    var hrefs = [];
+    var anchors = post.querySelectorAll('a[href]');
+    for (var i = 0; i < anchors.length && hrefs.length < 15; i++) hrefs.push(anchors[i].getAttribute('href').slice(0, 140));
+    var names = {};
+    var hits = [];
+    var all = post.querySelectorAll('*');
+    for (var j = 0; j < all.length && j < 800; j++) {
+      var at = all[j].attributes;
+      for (var k = 0; k < at.length; k++) {
+        var n = at[k].name;
+        if (n.indexOf('data-') === 0) names[n] = (names[n] || 0) + 1;
+        var v = at[k].value;
+        if (hits.length < 8 && v.length > 8 && n !== 'class' && n !== 'style' && /post|story|permalink|pfbid|fbid/i.test(v)) {
+          hits.push(n + '=' + v.slice(0, 120));
+        }
+      }
+    }
+    var rootAttrs = {};
+    for (var r = 0; r < post.attributes.length; r++) rootAttrs[post.attributes[r].name] = post.attributes[r].value.slice(0, 120);
+    return JSON.stringify({
+      page: location.href.slice(0, 160),
+      root: post.tagName,
+      rootAttrs: rootAttrs,
+      elements: all.length,
+      anchors: anchors.length,
+      hrefs: hrefs,
+      dataAttrs: names,
+      hits: hits
+    }, null, 1);
   }
 
   function closeMenu() {
@@ -174,7 +345,12 @@
   function savePost(post) {
     var info = null;
     try { info = collect(post); } catch (e) {}
-    if (!info || !info.url) { toast(T.noLink); return; }
+    if (!info || !info.url) {
+      var copied = false;
+      try { copied = copyText(debugInfo(post)); } catch (e) {}
+      toast(copied ? T.noLinkDebug : T.noLink);
+      return;
+    }
     if (!send(info)) toast(T.fail);
   }
 
