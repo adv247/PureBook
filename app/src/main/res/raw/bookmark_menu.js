@@ -776,7 +776,7 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 9,
+      version: 10,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
@@ -873,6 +873,20 @@
   var SHARE_LABELS = ['chia sẻ', 'share'];
   var shareTrace = '';
 
+  // Short texts of the buttons that are on the page but outside the post (the share sheet), to see what it offers.
+  function sheetLabels(post) {
+    var out = [];
+    try {
+      var nodes = document.querySelectorAll('[role="button"], [role="menuitem"], button, a[href]');
+      for (var i = 0; i < nodes.length && out.length < 20; i++) {
+        if (post.contains(nodes[i])) continue;
+        var t = (nodes[i].innerText || nodes[i].textContent || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+        if (t) out.push(t);
+      }
+    } catch (e) {}
+    return out;
+  }
+
   function findShareButton(post) {
     var nodes = post.querySelectorAll('[role="button"], button');
     var hit = null;
@@ -880,7 +894,7 @@
       if (nested(nodes[i], post)) continue;
       var t = norm((nodes[i].innerText || nodes[i].textContent || '').replace(/\s+/g, ' '));
       var a = norm(nodes[i].getAttribute('aria-label'));
-      if (SHARE_LABELS.indexOf(t) !== -1 || SHARE_LABELS.indexOf(a) !== -1) hit = nodes[i];
+      if (SHARE_LABELS.indexOf(t) !== -1 || SHARE_LABELS.indexOf(a.split(',')[0].trim()) !== -1) hit = nodes[i];
     }
     return hit;
   }
@@ -905,7 +919,7 @@
         press(rowOf(label));
         setTimeout(function () {
           var url = cap.end();
-          shareTrace = url ? 'ok' : 'copiedNothing';
+          shareTrace = url ? 'ok' : 'copiedNothing:' + sheetLabels(post).join('|');
           closeMenu();
           done(url);
         }, 450);
@@ -913,7 +927,7 @@
       }
       if (++tries > 20) {
         cap.end();
-        shareTrace = 'noCopyRow';
+        shareTrace = 'noCopyRow:' + sheetLabels(post).join('|');
         closeMenu();
         done('');
         return;
