@@ -348,7 +348,7 @@
 
   // 4. React props: the "..." button sits inside the story's component tree, so walk the fibers up from it and
   // look through their props (bounded) for the post's link or ids.
-  var URL_KEYS = { permalink_url: 1, permalinkurl: 1, wwwurl: 1, post_url: 1, posturl: 1, shareable_url: 1, share_url: 1, url: 1, uri: 1 };
+  var URL_KEYS = { permalink_url: 1, permalinkurl: 1, wwwurl: 1, post_url: 1, posturl: 1, shareable_url: 1, share_url: 1, url: 1, uri: 1, href: 1, permalink: 1 };
   var ID_KEYS = { post_id: 'postId', top_level_post_id: 'postId', story_fbid: 'storyFbid', owner_id: 'owner', content_owner_id_new: 'owner', group_id: 'group' };
 
   function scanProps(root, acc) {
@@ -369,7 +369,11 @@
         var low = key.toLowerCase();
         if (typeof val === 'string') {
           if (val.length > 2000) continue;
-          if (URL_KEYS[low] && /^https?:\/\//.test(val) && val.indexOf('facebook.com') !== -1 && STRONG_HREF.test(val)) return cleanUrl(val);
+          if (URL_KEYS[low]) {
+            // A link component often keeps its target in props (href), with no href on the element itself.
+            var abs = /^https?:\/\//.test(val) ? val : (val.charAt(0) === '/' && val.charAt(1) !== '/' ? location.origin + val : '');
+            if (abs && abs.indexOf('facebook.com') !== -1 && STRONG_HREF.test(abs)) return cleanUrl(abs);
+          }
           var u = val.indexOf('facebook.com') !== -1 ? urlFromText(val) : '';
           if (u) return u;
           if (ID_KEYS[low] && /^(?:pfbid)?[0-9A-Za-z]{5,}$/.test(val) && !acc[ID_KEYS[low]]) acc[ID_KEYS[low]] = val;
@@ -408,7 +412,7 @@
   }
 
   // The post's own time link ("22 phút", "20 giờ", "Hôm qua lúc 9:00"): the most exact address of the post, in any group, page or profile.
-  var TIME_FULL = /^(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|s|m|h|d|w|y|secs?|mins?|hrs?|hours?|days?|weeks?)|hôm qua(?: lúc .*)?|vừa xong|yesterday(?: at .*)?|just now|\d{1,2} tháng \d{1,2}(?:, \d{4})?(?: lúc .*)?)$/i;
+  var TIME_FULL = /^(?:\d+\s*(?:giây|phút|giờ|ngày|tuần|tháng|năm|s|m|h|d|w|y|secs?|mins?|hrs?|hours?|days?|weeks?)|hôm qua(?: lúc .*)?|vừa xong|yesterday(?: at .*)?|just now|(?:thứ [^\s]+|chủ nhật)(?: lúc .*)?|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?: at .*)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}(?:, \d{4})?(?: at .*)?|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{4})?(?: at .*)?|\d{1,2} tháng \d{1,2}(?:, \d{4})?(?: lúc .*)?)$/i;
 
   function timeNodeIn(root) {
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -601,7 +605,23 @@
       }
       if (out.author && out.source) break;
     }
+    if (!out.author) out.author = headerAuthor();
     return out;
+  }
+
+  // No heading in the post: the first short name-like text before the time, in the header around the tapped button.
+  function headerAuthor() {
+    try {
+      var h = headerOf(lastTap || lastPost || document.body);
+      if (!h) return '';
+      var cands = h.box.querySelectorAll('a[href], [role="link"]');
+      for (var i = 0; i < cands.length; i++) {
+        if (cands[i].contains(h.time) || h.time.contains(cands[i])) continue;
+        var name = (cands[i].innerText || cands[i].textContent || '').trim();
+        if (name.length >= 2 && name.length <= 80 && !TIME_FULL.test(name) && name.indexOf(String.fromCharCode(10)) === -1) return name;
+      }
+    } catch (e) {}
+    return '';
   }
 
   function findPostedAt(post) {
@@ -742,7 +762,7 @@
       }
     } catch (e) {}
     return JSON.stringify({
-      version: 6,
+      version: 7,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
