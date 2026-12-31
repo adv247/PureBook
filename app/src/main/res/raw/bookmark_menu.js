@@ -8,6 +8,8 @@
       label: 'Lưu vào PureBook',
       noLink: 'Không tìm thấy link của bài viết',
       noLinkDebug: 'Không tìm thấy link. Đã sao chép thông tin gỡ lỗi, hãy dán gửi cho nhà phát triển',
+      temp: 'Lưu tạm: chưa tìm được link bài. Đã sao chép thông tin gỡ lỗi, hãy dán gửi cho nhà phát triển',
+      tempNoCopy: 'Lưu tạm: chưa tìm được link bài, bookmark này sẽ mở về trang chủ',
       fail: 'Không lưu được bookmark',
       sheetTitle: 'Lưu vào PureBook',
       folder: 'Thư mục',
@@ -23,6 +25,8 @@
       label: 'Save to PureBook',
       noLink: 'Could not find the post link',
       noLinkDebug: 'Could not find the post link. Debug info copied, paste it to the developer',
+      temp: 'Saved without a post link. Debug info copied, paste it to the developer',
+      tempNoCopy: 'Saved without a post link: this bookmark will open the home page',
       fail: 'Could not save the bookmark',
       sheetTitle: 'Save to PureBook',
       folder: 'Folder',
@@ -47,6 +51,7 @@
     'save link', 'unsave link', 'lưu liên kết', 'bỏ lưu liên kết'
   ];
   var REPORT_LABELS = ['report post', 'báo cáo bài viết'];
+  var COPY_LABELS = ['copy link', 'copy link to post', 'sao chép liên kết', 'sao chép liên kết bài viết', 'sao chép link'];
   var WAIT_MS = 10000;
 
   // A link that points at one post (not a profile or a group page).
@@ -56,6 +61,7 @@
   var SKIP_ATTRS = { 'class': 1, style: 1, d: 1, viewbox: 1, src: 1, srcset: 1, alt: 1, role: 1, dir: 1, lang: 1, width: 1, height: 1, fill: 1 };
 
   var lastPost = null;
+  var lastMenu = null;
   var lastAt = 0;
   var lastDump = 0;
 
@@ -235,6 +241,24 @@
         var clean = cleanUrl(href);
         if (clean) return clean;
       }
+    }
+    return '';
+  }
+
+  // A photo link carries the post it belongs to in set=pcb.<post id> (or gm.<post id> in a group).
+  function photoToPost(href) {
+    var m = String(href).match(/[?&]set=(?:pcb|gm)\.(\d{8,22})/);
+    if (!m) return '';
+    var g = location.pathname.match(/\/groups\/(\d{5,})/);
+    return g ? 'https://www.facebook.com/groups/' + g[1] + '/permalink/' + m[1] + '/' : 'https://www.facebook.com/' + m[1];
+  }
+
+  function photoPostLink(post) {
+    var nodes = post.querySelectorAll('a[href]');
+    for (var i = 0; i < nodes.length; i++) {
+      if (nested(nodes[i], post)) continue;
+      var found = photoToPost(nodes[i].getAttribute('href') || '');
+      if (found) return found;
     }
     return '';
   }
@@ -528,6 +552,8 @@
     if (found) return found;
     try { found = deepFiberLink(post); } catch (e) {}
     if (found) return found;
+    try { found = photoPostLink(post); } catch (e) {}
+    if (found) return found;
     try { found = anchorLink(post, PHOTO_HREF); } catch (e) {}
     if (found) return found;
     // Already on the post's own page: its address is the link.
@@ -636,7 +662,7 @@
     toastEl.textContent = message;
     toastEl.style.display = 'block';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastEl.style.display = 'none'; }, 3500);
+    toastTimer = setTimeout(function () { toastEl.style.display = 'none'; }, 6000);
   }
 
   function legacyCopy(text) {
@@ -663,6 +689,29 @@
     return legacyCopy(text);
   }
 
+  // The shape of a post (tags, roles, link paths, no text), to see where Facebook keeps the link.
+  function skeleton(root, maxDepth, maxLen) {
+    var lines = [];
+    var size = 0;
+    function walk(node, depth) {
+      if (size > maxLen || depth > maxDepth) return;
+      var s = node.tagName.toLowerCase();
+      var role = node.getAttribute('role');
+      if (role) s += '[role=' + role + ']';
+      if (node.tagName === 'A') {
+        var h = node.getAttribute('href') || '';
+        var q = h.indexOf('?') === -1 ? '' : '?' + h.split('?')[1].split('#')[0].split('&').map(function (p) { return p.split('=')[0]; }).slice(0, 6).join('&');
+        s += '[href=' + h.split('?')[0].split('#')[0].slice(0, 90) + q + ']';
+      }
+      var line = new Array(depth + 1).join(' ') + s;
+      lines.push(line);
+      size += line.length + 1;
+      for (var i = 0; i < node.children.length && i < 14; i++) walk(node.children[i], depth + 1);
+    }
+    try { walk(root, 0); } catch (e) {}
+    return lines.join(String.fromCharCode(10)).slice(0, maxLen);
+  }
+
   // What the post looks like to the script, without its text, for fixing the link search.
   function debugInfo(post) {
     var hrefs = [];
@@ -684,17 +733,30 @@
     }
     var rootAttrs = {};
     for (var r = 0; r < post.attributes.length; r++) rootAttrs[post.attributes[r].name] = post.attributes[r].value.slice(0, 120);
+    var timeInfo = null;
+    try {
+      var head = headerOf(lastTap || post);
+      if (head) {
+        var ta = head.time.closest('a[href]');
+        timeInfo = { text: (head.time.textContent || '').slice(0, 30), anchor: ta ? ta.getAttribute('href').slice(0, 160) : null, box: head.box.tagName };
+      }
+    } catch (e) {}
     return JSON.stringify({
+      version: 6,
       page: location.href.slice(0, 160),
       root: post.tagName,
       rootAttrs: rootAttrs,
       tapAncestors: (function () { var o = [], e = lastTap; for (var q = 0; q < 8 && e; q++, e = e.parentElement) o.push(e.tagName + (e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '')); return o; })(),
       fiber: (function () { try { var e = lastTap || post, out = []; for (var q = 0; q < 6 && e; q++, e = e.parentElement) { var k = Object.keys(e).filter(function (x) { return x.indexOf('__react') === 0; }); if (k.length) { var f = e[k[0]], p = f && (f.memoizedProps || f.pendingProps); out.push(q + ':' + (p ? Object.keys(p).slice(0, 12).join(',') : '-')); } } return out; } catch (x) { return String(x); } })(),
+      time: timeInfo,
+      menu: lastMenu,
       elements: all.length,
       anchors: anchors.length,
       hrefs: hrefs,
       dataAttrs: names,
-      hits: hits
+      hits: hits,
+      skeleton: skeleton(post, 7, 3500),
+      headerSkeleton: (function () { try { var hd = headerOf(lastTap || post); return hd ? skeleton(hd.box, 6, 2000) : ''; } catch (x) { return ''; } })()
     }, null, 1);
   }
 
@@ -706,14 +768,74 @@
     } catch (e) {}
   }
 
-  function savePost(post) {
+  // Facebook's own "Copy link" row in the same menu gives the exact link of the post: press it while the
+  // clipboard writes are caught, so nothing is changed on the phone's clipboard.
+  function captureCopiedLink(rowEl, done) {
+    var got = '';
+    var hadWrite = false;
+    var ownWrite = null;
+    var ownExec = Object.prototype.hasOwnProperty.call(document, 'execCommand');
+    try {
+      hadWrite = !!(navigator.clipboard && navigator.clipboard.writeText);
+      if (hadWrite && Object.prototype.hasOwnProperty.call(navigator.clipboard, 'writeText')) ownWrite = navigator.clipboard.writeText;
+      if (hadWrite) navigator.clipboard.writeText = function (t) { got = String(t); return Promise.resolve(); };
+    } catch (e) {}
+    var realExec = document.execCommand;
+    try {
+      document.execCommand = function (cmd) {
+        if (String(cmd).toLowerCase() === 'copy') {
+          var field = document.activeElement;
+          var picked = window.getSelection ? String(window.getSelection()) : '';
+          if (!picked && field && typeof field.value === 'string') picked = field.value.substring(field.selectionStart || 0, field.selectionEnd || field.value.length);
+          got = got || picked;
+          return true;
+        }
+        return realExec.apply(document, arguments);
+      };
+    } catch (e) {}
+    try {
+      ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(function (n) {
+        rowEl.dispatchEvent(new MouseEvent(n, { bubbles: true, cancelable: true, view: window }));
+      });
+      rowEl.click();
+    } catch (e) {}
+    setTimeout(function () {
+      try { if (hadWrite) { if (ownWrite) navigator.clipboard.writeText = ownWrite; else delete navigator.clipboard.writeText; } } catch (e) {}
+      try { if (ownExec) document.execCommand = realExec; else delete document.execCommand; } catch (e) {}
+      var text = String(got).trim();
+      var m = text.match(/https?:\/\/\S+/);
+      done(m ? cleanUrl(m[0]) : '');
+    }, 400);
+  }
+
+  function savePost(post, copyRow) {
     var info = null;
     try { info = collect(post); } catch (e) {}
+    if (info && info.url && info.approx && copyRow && copyRow.isConnected) {
+      captureCopiedLink(copyRow, function (url) {
+        if (url) {
+          info.url = url;
+          info.approx = false;
+        }
+        finishSave(post, info);
+      });
+      return;
+    }
+    finishSave(post, info);
+  }
+
+  function finishSave(post, info) {
     if (!info || !info.url) {
       var copied = false;
       try { copied = copyText(debugInfo(post)); } catch (e) {}
       toast(copied ? T.noLinkDebug : T.noLink);
       return;
+    }
+    if (info.approx) {
+      // Saved with a made-up link that only opens the home page: say so and keep what is needed to fix it.
+      var copiedTemp = false;
+      try { copiedTemp = copyText(debugInfo(post)); } catch (e) {}
+      toast(copiedTemp ? T.temp : T.tempNoCopy);
     }
     if (store('pb_ask') === '0') commit(info, store('pb_last_folder'), []);
     else ask(info);
@@ -751,7 +873,7 @@
     return svg;
   }
 
-  function makeRow(row, post) {
+  function makeRow(row, post, copyRow) {
     var original = row.querySelector('svg, img, i');
     var size = original ? Math.round(original.getBoundingClientRect().width) || 20 : 20;
     var clone = row.cloneNode(true);
@@ -773,10 +895,19 @@
     clone.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
-      savePost(post);
+      savePost(post, copyRow);
       closeMenu();
     }, true);
     return clone;
+  }
+
+  // The texts of the rows of a menu (cut short), to see what Facebook offers there.
+  function rowLabels(holder) {
+    var out = [];
+    for (var i = 0; i < holder.children.length && i < 25; i++) {
+      out.push((holder.children[i].innerText || holder.children[i].textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40));
+    }
+    return out;
   }
 
   // true when the menu has our row now (or already had it)
@@ -792,7 +923,10 @@
     var holder = row.parentElement;
     if (!holder) return false;
     if (holder.querySelector('[data-pb-bookmark-row]')) return true;
-    var clone = makeRow(row, lastPost);
+    var copyAnchor = findLabelElement(root, COPY_LABELS);
+    var copyRow = copyAnchor ? rowOf(copyAnchor) : null;
+    lastMenu = { labels: rowLabels(holder), copyRow: !!copyRow };
+    var clone = makeRow(row, lastPost, copyRow);
     holder.insertBefore(clone, before ? row : row.nextSibling);
     return true;
   }
